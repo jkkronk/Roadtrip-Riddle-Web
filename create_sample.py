@@ -1,20 +1,15 @@
-import argparse
-import os
-from quiz import quiz_creator, street_view_collector, video_creator
+"""
+Make a vertical sample video for social media.
 
-'''
-Create a mobile version sample. Used to create a sample quiz and video for the mobile version of the quiz.
-'''
-def main():
-    parser = argparse.ArgumentParser(description='Create a new quiz.')
-    parser.add_argument('out', type=str, help='The folder to use for the quiz.')
-    parser.add_argument('city', type=str, help='What destination to use for the quiz.')
+    python create_sample.py OUT_FOLDER "Lisbon"
 
-    args = parser.parse_args()
+This is a shortcut for `python -m quiz --data OUT_FOLDER build "Lisbon" --draft --social`.
+"""
+import sys
 
-    quiz_creator.create_new_quiz(args.out, args.city, True)
-    street_view_collector.create_new_frames(args.out, "mobile", 1080, 1920)
-    video_creator.create_new_video(args.out, args.out)
+from quiz.__main__ import main
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.strip())
+    sys.exit(main(["--data", sys.argv[1], "build", sys.argv[2], "--draft", "--social"]))

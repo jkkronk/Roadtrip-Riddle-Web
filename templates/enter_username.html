@@ -1,112 +1,20 @@
-<html>
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Enter Username</title>
-    <style>
-        body {
-            font-family: 'Arial', sans-serif;
-            background-color: #f4f4f4;
-            margin: 0;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-        }
-        .score-container {
-            background-color: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
-            text-align: center;
-        }
-        .score {
-            font-size: 2em;
-            color: #28a745;
-            margin: 20px 0;
-        }
-        .user-name {
-            font-size: 1.2em;
-            margin-bottom: 20px;
-        }
-        button {
-            background-color: #007bff;
-            color: white;
-            padding: 10px 15px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            width: 100%;
-        }
-        button:hover {
-            background-color: #0056b3;
-        }
-        table {
-            width: 100%;
-            max-width: 600px; /* Limit the maximum width of the table */
-            margin-left: auto;
-            margin-right: auto;
-            border-collapse: collapse;
-            margin-bottom: 10px;
-        }
-        th, td {
-            border: 1px solid #ddd;
-            padding: 8px;
-            text-align: center; /* Center text in table cells */
-        }
-        th {
-            background-color: #007bff;
-            color: white;
-        }
-        tr:nth-child(even) {
-            background-color: #f2f2f2;
-        }
-        .social-share a {
-            margin-top: 10px;
-            display: block; /* Makes each link appear on a new line */
-        }
-        .button-style {
-            width: 100%;
-            background-color: #007bff;
-            color: white;
-            padding: 10px 0px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 1em;
-            font-family: 'Arial', sans-serif;
-            display: inline-block; /* To ensure link behaves like a button */
-            text-decoration: none; /* Remove underline from link */
-            margin: 10px 0; /* Consistent margin */
-        }
-        .button-style:hover {
-            background-color: #0056b3;
-        }
-    </style>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.1/css/all.min.css">
-</head>
-<body>
-     <div class="score-container">
-        <h1>Username:</h1>
-        <p>
-            Congratulations on submitting your first score! <br>
-            To keep track of your scores, please set a username. <br>
-            This username will be used to display your scores on the leaderboard to the public. <br>
-            👤
-        </p>
-        {% if error %}
-            <div style="color: red;">{{ error }}</div>
-        {% endif %}
-        <form action="{{ url_for('submit_username') }}" method="post">
-            <input type="hidden" name="google_user_id" value="{{ google_user_id }}">
-            <div>
-                <label for="username">Choose a Username:</label>
-                <input type="text" id="username" name="username" required>
-            </div>
-            <div style="margin-top: 20px;">
-                <input type="submit" value="Submit" class="button-style">
-            </div>
-        </form>
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}Your name on the board · Roadtrip Riddle{% endblock %}
+{% block colour %}#ffffff{% endblock %}
+{% block body %}
+<main class="sign sign--white sign--first">
+  {{ parts.top() }}
+  <form class="inner middle-of-sign" action="{{ url_for('submit_username') }}" method="post">
+    <h1 class="title">What do we put on the sign?</h1>
+    <p class="lead">Your first score! Pick a username for the leaderboard. Everyone can see it.</p>
+    <div class="field" style="max-width: 520px">
+      <label for="username">Username</label>
+      <input class="input" type="text" id="username" name="username" value="{{ username or '' }}" maxlength="20" required
+             autocomplete="nickname" aria-describedby="username-help"{% if error %} aria-invalid="true"{% endif %}>
+      <p class="small" id="username-help"{% if error %} style="color: var(--red)" role="alert"{% endif %}>{{ error or "1 to 20 letters, numbers or underscores." }}</p>
     </div>
-</body>
-</html>
+    <button class="btn btn--big">Put me on the board</button>
+  </form>
+</main>
+{% endblock %}

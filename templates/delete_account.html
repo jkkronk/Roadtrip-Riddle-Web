@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}Delete my scores · Roadtrip Riddle{% endblock %}
+{% block colour %}#ffffff{% endblock %}
+{% block body %}
+<main class="sign sign--white sign--first">
+  {{ parts.top() }}
+  <form class="inner middle-of-sign" action="{{ url_for('delete_score') }}" method="post">
+    <h1 class="title">Delete {{ user.user_name }}?</h1>
+    <p class="lead">This removes your username and {{ "your score" if user.scores | length == 1 else "all " ~ (user.scores | length) ~ " of your scores" }} from the leaderboard. It cannot be undone.</p>
+    <div class="row">
+      <button class="btn btn--red">Delete my scores</button>
+      <a class="btn btn--line" href="{{ url_for('high_scores') }}">Keep them</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% macro logo() %}
+<svg viewBox="0 0 64 64" aria-hidden="true">
+  <rect x="11" y="11" width="42" height="42" rx="7" transform="rotate(45 32 32)" fill="#ffcd00" stroke="#141414" stroke-width="3"/>
+  <path d="M23.5 25.5c0-5.4 3.9-8.7 8.9-8.7 5.2 0 8.6 3.3 8.6 7.5 0 7-9 6.6-9 13.7" fill="none" stroke="#141414" stroke-width="7" stroke-linecap="round"/>
+  <path d="M23.5 25.5c0-5.4 3.9-8.7 8.9-8.7 5.2 0 8.6 3.3 8.6 7.5 0 7-9 6.6-9 13.7" fill="none" stroke="#ffcd00" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <circle cx="32" cy="47" r="4" fill="#141414"/>
+</svg>
+{% endmacro %}
+
+{% macro top(here="") %}
+<header class="top">
+  <a class="brand" href="{{ url_for('home') }}" aria-label="Roadtrip Riddle, home">{{ logo() }}<span>Roadtrip Riddle</span></a>
+  <nav aria-label="Main">
+    <a href="{{ url_for('high_scores') }}"{% if here == "high_scores" %} aria-current="page"{% endif %}>Leaderboard</a>
+    <a href="{{ url_for('archive') }}"{% if here == "archive" %} aria-current="page"{% endif %}>Past drives</a>
+    <a href="{{ url_for('info') }}"{% if here == "info" %} aria-current="page"{% endif %}>About</a>
+  </nav>
+</header>
+{{ flashes() }}
+{% endmacro %}
+
+{% macro flashes() %}
+{% for category, message in get_flashed_messages(with_categories=true) %}
+<p class="flash flash--{{ category }}" role="status">{{ message }}</p>
+{% endfor %}
+{% endmacro %}
+
+{% macro countdown(moment) %}<b data-countdown="{{ moment.isoformat() }}">{{ moment.strftime("%H:%M") }} UTC</b>{% endmacro %}
+
+{% macro board(title, rows, empty) %}
+<section class="board">
+  <h2>{{ title }}</h2>
+  {% if rows %}
+  <ol>
+    {% for name, points in rows[:50] %}
+    <li><span>{{ name }}</span><span>{{ points }}</span></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">{{ empty }}</p>
+  {% endif %}
+</section>
+{% endmacro %}

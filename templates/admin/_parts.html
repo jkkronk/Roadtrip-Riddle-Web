@@ -1,0 +1,24 @@
+{% import "_parts.html" as site %}
+{% macro head(title) %}
+<header class="shop-top">
+  <a class="brand" href="{{ url_for('admin.garage') }}">{{ site.logo() }}<span>Garage</span></a>
+  <a href="{{ url_for('home') }}">View the site</a>
+</header>
+{% for category, message in get_flashed_messages(with_categories=true) %}
+<p class="flash flash--{{ category }}" role="status">{{ message }}</p>
+{% endfor %}
+{% endmacro %}
+
+{% macro job_panel(job) %}
+<section class="job" id="job" data-url="{{ url_for('admin.job') }}" data-state="{{ job.state if job else '' }}" data-id="{{ job.id if job else '' }}" aria-live="polite"{% if not job or job.state == "done" %} hidden{% endif %}>
+  <p><strong data-job="title">{{ job.title if job }}</strong> <span data-job="message">{{ job.message if job }}</span></p>
+  <progress max="1" value="{{ job.progress if job else 0 }}">{{ ((job.progress if job else 0) * 100) | round | int }}%</progress>
+</section>
+{% endmacro %}
+
+{% macro button(quiz, action, label, class="btn--line", confirm="", stage="") %}
+<form action="{{ url_for('admin.act', quiz_id=quiz.id, action=action) }}" method="post">
+  {% if stage %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
+  <button class="btn btn--small {{ class }}"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button>
+</form>
+{% endmacro %}
