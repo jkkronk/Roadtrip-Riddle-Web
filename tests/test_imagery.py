@@ -6,17 +6,18 @@ import numpy as np
 import pytest
 import requests
 
-from quiz.geo import Route, angle_diff, distance_m, offset
-from quiz.imagery import DemoRoad, GoogleStreetView, ImageryError, Mapillary, PictureFolder, Provider, Shot, choose_provider
-from quiz.imagery.google import PAIR_FOV, PAIR_YAW, TILE, WIDE_FOV, join_tiles
+from quiz.geo import Route, angle_diff, bearing, distance_m, offset
+from quiz.imagery import DemoRoad, ImageryError, PictureFolder, Provider, Shot, choose_provider, credit_for, lens, scenes
+from quiz.imagery.open import Mapillary, OpenStreets, Panoramax, Picture, Source
 
 START = (53.35, -6.26)
-STRAIGHT = Route([START, offset(START, 0, 1000)])
+STRAIGHT = Route([START, offset(START, 0, 9000)])
+END = STRAIGHT.points[-1]
 
 
 class Reply:
-    def __init__(self, data=None, status=200, content=b"", text=""):
-        self.data, self.status_code, self.content, self.text = data, status, content, text
+    def __init__(self, data=None, status=200, text=""):
+        self.data, self.status_code, self.text = data, status, text
 
     def json(self):
         return self.data
@@ -26,55 +27,7 @@ class Reply:
             raise requests.HTTPError(str(self.status_code))
 
 
-def google(answer, quality="high"):
-    """A Google provider whose requests are answered by a function."""
-    provider = GoogleStreetView("secret-key", quality)
-    provider.session = SimpleNamespace(get=lambda url, params, timeout: answer(url, params))
-    return provider
-
-
-def street(url, params, spacing=10, owner="© Google"):
-    """Street View coverage with a panorama every `spacing` metres of the straight road."""
-    lat, lng = map(float, params["location"].split(","))
-    along = round(distance_m(START, (lat, lng)) / spacing) * spacing
-    spot = offset(START, 0, along)
-    return Reply({"status": "OK", "pano_id": f"pano-{along}", "copyright": owner, "date": "2024-05",
-                  "location": {"lat": spot[0], "lng": spot[1]}})
-
-
-# Google
-
-
-def test_google_takes_every_panorama_once():
-    shots = google(street).scout(STRAIGHT, [100, 102, 104, 120, 140])
-    assert [s.source for s in shots] == ["pano-100", "pano-120", "pano-140"]
-    assert all(abs(angle_diff(s.heading, 0)) < 2 for s in shots)
-
-
-def test_google_skips_visitors_photos_and_gaps():
-    assert google(lambda u, p: street(u, p, owner="© A visitor")).scout(STRAIGHT, [100, 200]) == []
-    assert google(lambda u, p: Reply({"status": "ZERO_RESULTS"})).scout(STRAIGHT, [100, 200]) == []
-
-
-def test_google_refusing_the_key_stops_the_build():
-    with pytest.raises(ImageryError, match="REQUEST_DENIED not enabled"):
-        google(lambda u, p: Reply({"status": "REQUEST_DENIED", "error_message": "not enabled"})).scout(STRAIGHT, [100])
-
-
-def test_the_camera_swings_round_a_corner():
-    provider = google(street)
-    corner = [Shot(*START, heading=0, along=0, source="a"), Shot(*START, heading=80, along=20, source="b")]
-    turned = provider._soften_turns(corner)
-    steps = [abs(angle_diff(a.heading, b.heading)) for a, b in zip(turned, turned[1:])]
-    assert max(steps) <= provider.max_turn + 0.1
-    assert turned[0] is corner[0] and turned[-1] is corner[-1]
-
-
-def test_it_looks_at_the_landmark_on_arrival():
-    landmark = offset(offset(START, 0, 140), 90, 100)  # a hundred metres to the right
-    shots = google(street).scout(STRAIGHT, [100, 120, 140], look_at=landmark)
-    assert abs(angle_diff(shots[-1].heading, 90)) < 6
-    assert {s.source for s in shots[3:]} == {"pano-140"}
+# Lenses
 
 
 def scenery(x, y, z):
@@ -84,32 +37,244 @@ def scenery(x, y, z):
                     axis=-1).astype(np.uint8)
 
 
-def photograph(yaw, fov, width, height):
-    focal = width / 2 / math.tan(math.radians(fov / 2))
-    x, y = np.meshgrid((np.arange(width) + 0.5 - width / 2) / focal, (np.arange(height) + 0.5 - height / 2) / focal)
-    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    return scenery(x * c + s, y, c - x * s)
+def photograph(yaw, fov, size):
+    return scenery(*lens.look(yaw, size, fov))
 
 
-def test_joined_tiles_equal_one_wide_photograph():
-    joined = join_tiles(photograph(-PAIR_YAW, PAIR_FOV, TILE, TILE), photograph(PAIR_YAW, PAIR_FOV, TILE, TILE))
-    height, width = joined.shape[:2]
-    assert width > 1280
-    expected = photograph(0, WIDE_FOV, width, height)
-    assert np.abs(joined.astype(int) - expected.astype(int)).max() <= 2
+def sphere(compass=0.0, rotation=None, width=2400):
+    """A 360 degree picture. Seen from it, north is where `scenery` has its middle."""
+    yaw, pitch = np.meshgrid((np.arange(width) + 0.5) / width * 2 * np.pi - np.pi, (np.arange(width // 2) + 0.5) / width * 2 * np.pi - np.pi / 2)
+    x, y, z = np.sin(yaw) * np.cos(pitch), np.sin(pitch), np.cos(yaw) * np.cos(pitch)
+    if rotation is None:
+        c, s = math.cos(math.radians(compass)), math.sin(math.radians(compass))
+        return scenery(x * c + z * s, y, z * c - x * s)
+    east, north, up = np.moveaxis(np.stack([x, y, z], -1) @ lens.rotation_from(rotation), -1, 0)
+    return scenery(east, -up, north)
 
 
-def test_google_asks_for_two_tiles_and_joins_them():
-    asked = []
+def apart(a, b):
+    return np.abs(a.astype(int) - b.astype(int)).mean()
 
-    def answer(url, params):
-        asked.append(float(params["heading"]))
-        picture = np.random.default_rng(1).integers(0, 255, (TILE, TILE, 3), np.uint8)
-        return Reply(content=cv2.imencode(".jpg", picture)[1].tobytes())
 
-    picture = google(answer).fetch(Shot(*START, heading=10, along=0, source="pano"))
-    assert sorted(asked) == [34.5, 345.5]
-    assert picture.shape[1] / picture.shape[0] > 16 / 9
+@pytest.mark.parametrize("heading,compass", [(0, 0), (90, 0), (350, 20), (10, 190)])
+def test_a_view_from_a_360_degree_picture(heading, compass):
+    view = lens.from_sphere(sphere(compass), heading, compass)
+    assert view.shape[0] == view.shape[1]
+    assert apart(view, photograph(heading, lens.VIEW, view.shape[1::-1])) < 1.5
+
+
+def test_a_crooked_360_degree_camera_is_put_upright():
+    upright = cv2.Rodrigues(np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]]))[0].ravel()  # looks north
+    assert lens.facing(upright) == pytest.approx(0, abs=0.1)
+    tilt = lens.rotation_from([0.12, 0.3, 0.08]) @ lens.rotation_from(upright)
+    crooked = cv2.Rodrigues(tilt)[0].ravel()
+    view = lens.from_sphere(sphere(rotation=crooked), 40, lens.facing(crooked), crooked)
+    assert apart(view, photograph(40, lens.VIEW, view.shape[1::-1])) < 1.5
+
+
+@pytest.mark.parametrize("size,focal,k1,k2,fisheye", [((1200, 900), 0.8, 0, 0, False), ((1200, 900), 0.6, -0.12, 0.02, False),
+                                                      ((900, 1200), 0.6, -0.1, 0, False), ((1200, 900), 0.5, 0.02, 0, True)])
+def test_lens_distortion_is_taken_out(size, focal, k1, k2, fisheye):
+    x, y = np.meshgrid(np.arange(size[0]) + 0.5 - size[0] / 2, np.arange(size[1]) + 0.5 - size[1] / 2)
+    seen, radii = np.hypot(x, y) / (focal * max(size)), np.linspace(0, 3, 5000)
+    bent = lens._bend(radii, k1, k2, fisheye)
+    top = int(np.argmax(np.diff(bent, append=-1) <= 0))
+    true = np.interp(seen, bent[:top + 1], radii[:top + 1])
+    scale = true / np.maximum(seen, 1e-9) / (focal * max(size))
+    distorted = scenery(x * scale, y * scale, np.ones_like(x))
+    plain = lens.straighten(distorted, focal, k1, k2, fisheye)
+    fov = lens.angle_of_view(*size, focal, k1, k2, fisheye)
+    assert 40 < fov <= lens.WIDEST + 0.01
+    assert apart(plain, photograph(0, fov, size)) < 2
+
+
+# Choosing scenes
+
+
+def snap(along, car="a", compass=0.0, right=3.0, sphere=False, **more):
+    point = offset(offset(START, 0, along), 90, right) if right else offset(START, 0, along)
+    more = {"fov": 360.0 if sphere else 75.0, "width": 5760 if sphere else 3000, "height": 2880 if sphere else 2250,
+            "licence": "CC BY-SA 4.0", **more}
+    return Picture("mapillary", f"{car}-{along}-{compass}", *point, compass, car, captured=f"{along:06.0f}", author=f"driver {car}",
+                   sphere=sphere, camera={} if sphere else {"focal": 0.7}, **more)
+
+
+class Shelf(Source):
+    """A collection of pictures in memory."""
+    name = "mapillary"
+
+    def __init__(self, pictures):
+        super().__init__()
+        self.pictures, self.asked = pictures, 0
+
+    def search(self, box):
+        self.asked += 1
+        south, west, north, east = box
+        found = [p for p in self.pictures if south <= p.lat <= north and west <= p.lng <= east]
+        return found, len(found)
+
+
+def drive(start, end, step=6, car="a", **more):
+    return [snap(along, car, **more) for along in np.arange(start, end, step)]
+
+
+def test_a_drive_has_six_scenes_and_ends_in_the_city():
+    shots, share = OpenStreets([Shelf(drive(0, 9000))]).plan(STRAIGHT)
+    assert share == 1
+    groups = {}
+    for shot in shots:
+        groups.setdefault(shot.scene, []).append(shot.along)
+    assert list(groups) == [0, 1, 2, 3, 4, 5]
+    for places in groups.values():
+        steps = np.diff(places)
+        assert len(places) >= 4 and 0 < steps.min() and steps.max() <= scenes.WIDEST_GAP
+        assert places[-1] - places[0] <= scenes.LONGEST + 1
+    ends = [places[-1] for places in groups.values()]
+    assert ends == sorted(ends) and ends[-1] > 8800 and ends[0] < 4500
+
+
+def test_every_scene_is_by_one_car_and_looks_ahead():
+    cars = [*drive(6000, 8400, car="a"), *drive(6003, 9000, car="b", right=5.0), *drive(6000, 9000, 5, "oncoming", compass=180),
+            *drive(6000, 9000, 5, "next street", right=60)]
+    shots, _ = OpenStreets([Shelf(cars)]).plan(STRAIGHT)
+    authors = {}
+    for shot in shots:
+        authors.setdefault(shot.scene, set()).add(shot.author)
+    assert all(len(names) == 1 for names in authors.values())
+    assert set.union(*authors.values()) <= {"driver a", "driver b"}
+
+
+def test_a_360_degree_picture_is_turned_down_the_road():
+    shots, _ = OpenStreets([Shelf(drive(5000, 9000, sphere=True, compass=250))]).plan(STRAIGHT)
+    assert all(abs(angle_diff(s.heading, 0)) < 2 and abs(s.drift) < 3 and s.fov == lens.VIEW for s in shots)
+    assert shots[0].camera["compass"] == 250
+
+
+def test_scattered_pictures_are_not_a_drive():
+    assert OpenStreets([Shelf(drive(0, 9000, 30))]).plan(STRAIGHT) == ([], 0.0)
+
+
+def test_an_empty_city_centre_is_noticed_early():
+    shelf = Shelf(drive(0, 7500))
+    assert OpenStreets([shelf]).plan(STRAIGHT) == ([], 0.0)
+    assert shelf.asked < 12
+
+
+def test_the_last_scene_looks_at_the_landmark():
+    landmark = offset(END, 90, 70)
+    square = [Picture("mapillary", f"s{n}", *offset(offset(END, 90, 10), 0, n * 5 - 20), 0.0, "s", f"{n}", sphere=True, fov=360.0,
+                      width=5760, height=2880) for n in range(9)]
+    shots, _ = OpenStreets([Shelf(drive(0, 9000) + square)]).plan(STRAIGHT, landmark)
+    last = [shot for shot in shots if shot.scene == shots[-1].scene]
+    assert {shot.source.split("/")[1][0] for shot in last} == {"s"} and last[0].scene == 6
+    assert all(abs(angle_diff(shot.heading, bearing((shot.lat, shot.lng), landmark))) < 12 for shot in last)
+
+
+def test_a_plain_picture_has_to_look_at_the_landmark_already():
+    landmark = offset(END, 0, 100)
+    ahead = [snap(9000 + n * 5, "s", right=0) for n in range(6)]
+    assert len(scenes.landmark_view(ahead, landmark)) == 6
+    assert scenes.landmark_view([snap(9000 + n * 5, "s", compass=90.0, right=0) for n in range(6)], landmark) is None
+
+
+# The two collections
+
+
+def mapillary(images, status=200):
+    source = Mapillary("token")
+    source.session = SimpleNamespace(get=lambda url, params, timeout: Reply({"data": images}, status, "bad token"))
+    return source
+
+
+def image(**more):
+    return {"id": "1", "sequence": "s", "captured_at": 1, "compass_angle": 80, "computed_compass_angle": 90.0,
+            "camera_type": "perspective", "computed_geometry": {"coordinates": [-6.26, 53.35]}, "width": 4000, "height": 3000,
+            "camera_parameters": [0.8, 0.01, 0.0], "creator": {"username": "anna"}, "thumb_original_url": "https://x", **more}
+
+
+def test_reading_mapillary():
+    (flat, round_), total = mapillary([image(), image(id="2", camera_type="spherical"), image(id="3", thumb_original_url=None),
+                                       image(id="4", camera_type="brown")]).search((0, 0, 1, 1))
+    assert total == 4
+    assert (flat.author, flat.compass, flat.licence) == ("anna", 90.0, "CC BY-SA 4.0")
+    assert flat.fov == pytest.approx(math.degrees(2 * math.atan(0.5 / 0.8)), abs=1.5)
+    assert round_.sphere and "rotation" not in round_.camera
+
+
+def test_a_rotation_that_contradicts_the_compass_is_not_used():
+    north = [math.pi / 2, 0, 0]
+    assert lens.facing(north) == pytest.approx(0, abs=0.01)
+    pictures, _ = mapillary([image(camera_type="spherical", computed_rotation=north, computed_compass_angle=c) for c in (3.0, 90.0)]).search((0, 0, 1, 1))
+    assert ["rotation" in p.camera for p in pictures] == [True, False]
+
+
+def panoramax(items, status=200):
+    source = Panoramax()
+    source.session = SimpleNamespace(get=lambda url, params, timeout: Reply({"features": items}, status, "bad box"))
+    return source
+
+
+def item(**facts):
+    return {"id": "p1", "collection": "c", "geometry": {"coordinates": [2.35, 48.85]}, "assets": {"hd": {"href": "https://y"}},
+            "providers": [{"name": "IGN", "roles": ["producer"]}],
+            "properties": {"datetime": "2025-05-01T10:00:00Z", "view:azimuth": 12, "license": "etalab-2.0",
+                           "pers:interior_orientation": {"field_of_view": 360, "sensor_array_dimensions": [5760, 2880]}, **facts}}
+
+
+def test_reading_panoramax():
+    (picture,), _ = panoramax([item()]).search((0, 0, 1, 1))
+    assert picture.sphere and (picture.author, picture.licence, picture.width) == ("IGN", "Etalab 2.0", 5760)
+    (flat,), _ = panoramax([item(**{"pers:interior_orientation": {"field_of_view": 70, "sensor_array_dimensions": [4000, 3000]}})]).search((0, 0, 1, 1))
+    assert lens.angle_of_view(4000, 3000, **flat.camera) == pytest.approx(70, abs=0.5)
+
+
+def test_pictures_without_an_open_licence_are_left_alone():
+    assert panoramax([item(license="proprietary"), item(license=None)]).search((0, 0, 1, 1)) == ([], 2)
+
+
+def test_a_crowded_area_is_searched_in_parts():
+    class Crowded(Shelf):
+        most = 10
+
+        def search(self, box):
+            found, total = super().search(box)
+            return found[:self.most], min(total, self.most)
+    pictures = drive(0, 240, 3)
+    shelf = Crowded(pictures)
+    box = START[0] - 0.0001, START[1] - 0.001, START[0] + 0.003, START[1] + 0.001
+    assert {p.id for p in shelf.pictures_in(box)} == {p.id for p in pictures}
+
+
+def test_a_refused_token_stops_the_build():
+    with pytest.raises(ImageryError, match="bad token"):
+        OpenStreets([mapillary([], 401)]).plan(STRAIGHT)
+
+
+def test_one_collection_may_be_down():
+    class Down(Shelf):
+        name = "panoramax"
+
+        def search(self, box):
+            raise requests.ConnectionError("no")
+    shots, share = OpenStreets([Shelf(drive(0, 9000)), Down([])]).plan(STRAIGHT)
+    assert share == 1 and shots
+    with pytest.raises(ImageryError, match="None of the picture sources"):
+        OpenStreets([Down([])]).plan(STRAIGHT)
+
+
+def test_pictures_come_back_plain():
+    source = Shelf([])
+    source.download = lambda picture_id: sphere(0) if picture_id == "round" else photograph(0, 70, (1200, 900))
+    streets = OpenStreets([source])
+    view = streets.fetch(Shot(*START, 0, 0, "mapillary/round", camera={"compass": 0.0}))
+    assert apart(view, photograph(0, lens.VIEW, view.shape[1::-1])) < 1.5
+    assert streets.fetch(Shot(*START, 0, 0, "mapillary/flat", camera={"focal": 0.7})).shape == (900, 1200, 3)
+
+
+def test_credits():
+    assert credit_for(Shot(*START, 0, 0, "mapillary/1", author="anna", licence="CC BY-SA 4.0")) == "Photos: anna / Mapillary, CC BY-SA 4.0"
+    assert credit_for(Shot(*START, 0, 0, "frame1.jpg", author="Me")) == "Photos: Me"
+    assert credit_for(Shot(*START, 0, 0, "12.0/900.0")) == ""
 
 
 # Downloading
@@ -155,58 +320,29 @@ def test_too_many_bad_pictures_stop_the_build(tmp_path):
         Painter(broken=("1", "2"), blank=("3", "4")).download(shots(), tmp_path)
 
 
-# Mapillary
-
-
-def mapillary(images, status=200):
-    provider = Mapillary("token")
-    provider.session = SimpleNamespace(get=lambda url, params, headers, timeout: Reply({"data": images}, status, text="bad token"))
-    return provider
-
-
-def snap(name, along, sequence, compass=0.0, right=3.0):
-    lat, lng = offset(offset(START, 0, along), 90, right)
-    return {"id": name, "sequence": sequence, "captured_at": 1, "computed_compass_angle": compass, "camera_type": "perspective",
-            "computed_geometry": {"coordinates": [lng, lat]}, "camera_parameters": [0.8], "thumb_2048_url": "https://x"}
-
-
-def test_mapillary_stays_with_one_car():
-    calm = [snap(f"a{d}", d + 4, "a", right=6) for d in range(100, 200, 20)]
-    tempting = [snap(f"b{d}", d, f"b{d}", right=4) for d in range(100, 200, 20)]  # nearer, but every one is another car
-    chosen = mapillary(calm + tempting).scout(STRAIGHT, list(range(100, 200, 20)))
-    assert [s.source for s in chosen] == [f"a{d}" for d in range(100, 200, 20)]
-
-
-def test_mapillary_ignores_oncoming_and_far_away_pictures():
-    images = [snap("ok", 100, "a"), snap("oncoming", 120, "a", compass=180), snap("next street", 140, "a", right=60)]
-    assert [s.source for s in mapillary(images).scout(STRAIGHT, [100, 120, 140])] == ["ok"]
-
-
-def test_mapillary_refusing_the_token():
-    with pytest.raises(ImageryError, match="bad token"):
-        mapillary([], status=401).scout(STRAIGHT, [100])
-
-
 # Without a network
 
 
 def test_folder_uses_natural_order(tmp_path):
     for number in (1, 2, 10):
         cv2.imwrite(str(tmp_path / f"frame{number}.jpg"), np.zeros((9, 16, 3), np.uint8))
-    picks = PictureFolder(tmp_path, "Me").scout(None, list(range(50)))
+    picks, _ = PictureFolder(tmp_path, "Me").plan(None)
     assert [s.source for s in picks] == ["frame1.jpg", "frame2.jpg", "frame10.jpg"]
 
 
 def test_the_demo_road_changes_along_the_way():
     road = DemoRoad()
-    first, last = (road.fetch(shot) for shot in road.scout(STRAIGHT, [0, 900]))
-    assert first.shape == last.shape == (560, 1280, 3)
+    planned, share = road.plan(STRAIGHT)
+    assert share == 1 and len({s.scene for s in planned}) == 6
+    assert distance_m((planned[-1].lat, planned[-1].lng), END) < 10
+    first, last = road.fetch(planned[0]), road.fetch(planned[-1])
+    assert first.shape == last.shape == (1300, 1300, 3)
     assert np.abs(first.astype(int) - last.astype(int)).mean() > 5
 
 
 def test_choosing_a_source():
-    assert choose_provider(environ={"GOOGLE_API_KEY": "a", "MAPILLARY_API_TOKEN": "b"}).name == "google"
-    assert choose_provider(environ={"MAPILLARY_API_TOKEN": "b"}).name == "mapillary"
+    assert list(choose_provider(environ={"MAPILLARY_API_TOKEN": "b"}).sources) == ["mapillary", "panoramax"]
+    assert list(choose_provider(environ={}).sources) == ["panoramax"]
     assert choose_provider("demo", {}).name == "demo"
-    with pytest.raises(ImageryError, match="GOOGLE_API_KEY or MAPILLARY_API_TOKEN"):
-        choose_provider(environ={})
+    with pytest.raises(ImageryError, match="MAPILLARY_API_TOKEN"):
+        choose_provider("mapillary", {})

@@ -1,10 +1,10 @@
 import json
-import shutil
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import DATA, make_quiz
+from conftest import make_quiz
 
+from quiz.audio import run_ffmpeg
 from quiz.store import Store, next_rollover, utcnow
 
 
@@ -76,7 +76,7 @@ def test_pruning_keeps_recent_quizzes(store):
 
 
 def test_a_quiz_from_the_first_version_keeps_playing(tmp_path):
-    shutil.copy(DATA / "quiz.mp4", tmp_path / "quiz.mp4")
+    run_ffmpeg("-f", "lavfi", "-i", "color=yellow:s=64x36:r=5:d=12", "-f", "lavfi", "-i", "sine=d=12", tmp_path / "quiz.mp4")
     (tmp_path / "quiz.json").write_text(json.dumps({
         "city": "Dublin", "clues": ["A short one", "A clue that is rather longer"], "explanations": ["Because", "Why not"]}))
     store = Store(tmp_path)

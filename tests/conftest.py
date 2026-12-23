@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = Path(__file__).resolve().parent / "data"
 sys.path.insert(0, str(ROOT))
 
 # The app reads its settings when it is imported, so they have to be in place before that.
@@ -96,3 +95,14 @@ def clock(monkeypatch):
     def forward(seconds):
         now[0] += seconds
     return forward
+
+
+@pytest.fixture
+def small_world(monkeypatch):
+    """Fewer and smaller pictures and frames, for tests that make whole videos."""
+    from quiz import render, short
+    from quiz.imagery import DemoRoad
+    monkeypatch.setattr(short, "FPS", 6)
+    monkeypatch.setattr(render, "FPS", 6)
+    monkeypatch.setattr(DemoRoad, "size", (600, 600))
+    monkeypatch.setattr(DemoRoad, "pictures", 5)

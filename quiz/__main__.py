@@ -1,38 +1,47 @@
 """
-Command line for making quizzes.
+Command line for making shorts and quizzes.
 
     python -m quiz build                      a random city, live at the next 05:00 that is free
     python -m quiz build Lisbon --now         a given city, live right away
-    python -m quiz build --demo --now         a drawn demo drive, no API keys needed
+    python -m quiz build Lisbon --only short  just the vertical video, not the game on the site
+    python -m quiz build --demo --draft       a drawn demo drive, no network or keys needed
     python -m quiz build Oslo --frames DIR    use your own pictures
-    python -m quiz redo ID script             write new clues for a draft
+    python -m quiz lines ID                   what the host says, line by line
+    python -m quiz redo ID voice --own-voice DIR   use your own recordings of those lines
+    python -m quiz redo ID script             write a new script for a draft
     python -m quiz redo ID rest               finish a build that was interrupted
-    python -m quiz social ID                  make the vertical cut of a quiz
     python -m quiz list
 """
 import argparse
 import logging
 import sys
 
+from quiz.imagery import SOURCES
 from quiz.jobs import JobStatus
 from quiz.pipeline import STAGES, Build, BuildError, build_lock, without_secrets
 from quiz.store import Store
 
 # What has to be run again after changing something.
 REDO = {
-    "route": ["route", "pictures", "video"],
-    "script": ["script", "voice", "video"],
-    "voice": ["voice", "video"],
-    "pictures": ["pictures", "video"],
+    "route": ["route", "pictures", "short", "video"],
+    "script": ["script", "voice", "short", "video"],
+    "voice": ["voice", "short", "video"],
+    "pictures": ["pictures", "short", "video"],
+    "cut": ["short", "video"],
+    "short": ["short"],
     "video": ["video"],
 }
+VOICES = ["auto", "openai", "elevenlabs", "silent"]
 
 
 def stages_for(quiz, change):
     """The stages to run for a change, or with 'rest', those that an interrupted build did not get to."""
-    missing = [stage for stage, done in (("route", quiz.route or quiz.source == "folder"), ("script", quiz.clues),
-                                         ("voice", quiz.duration), ("pictures", quiz.shots), ("video", quiz.ready)) if not done]
-    wanted = set(REDO.get(change, ())) | set(missing)
+    missing = [stage for stage, done in (("route", quiz.shots), ("script", quiz.clues), ("voice", quiz.duration),
+                                         ("pictures", quiz.has_pictures), ("short", quiz.has("short.mp4")),
+                                         ("video", quiz.ready)) if not done]
+    wanted = set(REDO.get(change, ())) | set(missing if change == "rest" or not quiz.publish_at else ())
+    if change == "short":
+        wanted -= {"voice", "video"}  # the short needs neither
     return [stage for stage in STAGES if stage in wanted]
 
 
@@ -46,12 +55,11 @@ def parse(arguments=None):
 
     build = commands.add_parser("build", help="make a new quiz")
     build.add_argument("city", nargs="?", help="leave out for a random city")
-    build.add_argument("--source", default="auto", choices=["auto", "google", "mapillary", "demo"])
+    build.add_argument("--source", default="auto", choices=SOURCES)
     build.add_argument("--demo", action="store_const", const="demo", dest="source", help="same as --source demo")
     build.add_argument("--frames", metavar="DIR", help="use the pictures in this folder")
     build.add_argument("--credit", default="", help="who to credit for the pictures in --frames")
-    build.add_argument("--voice", default="auto", choices=["auto", "openai", "elevenlabs", "silent"])
-    build.add_argument("--social", action="store_true", help="also make the vertical cut")
+    build.add_argument("--only", choices=["short", "game"], help="make just one of the two videos")
     when = build.add_mutually_exclusive_group()
     when.add_argument("--now", action="store_const", const="now", dest="publish", help="go live when finished")
     when.add_argument("--draft", action="store_const", const="draft", dest="publish", help="do not publish")
@@ -60,10 +68,11 @@ def parse(arguments=None):
     redo = commands.add_parser("redo", help="run a stage of an existing quiz again")
     redo.add_argument("quiz")
     redo.add_argument("stage", choices=[*REDO, "rest"])
-    social = commands.add_parser("social", help="make the vertical cut of a quiz")
-    social.add_argument("quiz")
-    for command in (redo, social):
-        command.add_argument("--voice", default="auto", choices=["auto", "openai", "elevenlabs", "silent"])
+    for command in (build, redo):
+        command.add_argument("--voice", default="auto", choices=VOICES)
+        command.add_argument("--own-voice", metavar="DIR", help="folder with your own recordings, see 'lines'")
+    lines = commands.add_parser("lines", help="show what the host says, for recording it yourself")
+    lines.add_argument("quiz")
     commands.add_parser("list", help="show all quizzes")
     return parser.parse_args(arguments)
 
@@ -76,9 +85,27 @@ def list_quizzes(store):
         print(f"{quiz.id}  {state:8} {quiz.date}  {quiz.destination.label}")
 
 
+def find_quiz(store, quiz_id):
+    quiz = store.get(quiz_id)
+    if quiz is None:
+        raise BuildError(f"There is no quiz '{quiz_id}'")
+    return quiz
+
+
+def show_lines(quiz):
+    if not quiz.short:
+        raise BuildError("This quiz has no script yet")
+    print("Record each line as a file with this name (wav, m4a or mp3) in one folder.\n"
+          "The lines for the game are optional.\n")
+    for line in Build(None, quiz).lines():
+        print(f"{line.name + '.wav':14} {line.text}")
+
+
 def run(options, store):
     if options.command == "list":
         return list_quizzes(store)
+    if options.command == "lines":
+        return show_lines(find_quiz(store, options.quiz))
 
     with build_lock(store):
         job = JobStatus(store, options.title or options.command, options.job) if options.job else None
@@ -86,20 +113,19 @@ def run(options, store):
         build = None
         try:
             if options.command == "build":
-                stages = ["route", "script", "voice", "pictures", "video"] + ["social"] * options.social
+                stages = [s for s in STAGES if s != {"short": "video", "game": "short"}.get(options.only)]
                 build = Build(store, source=options.source, voice=options.voice, folder=options.frames,
-                              credit=options.credit, stages=stages, report=report)
+                              credit=options.credit, stages=stages, report=report, own_voice=options.own_voice)
                 quiz = build.run(options.city)
-                build.finish(None if options.publish == "draft" else options.publish)
+                # Without a video for the site there is nothing to publish there.
+                build.finish(None if options.publish == "draft" or options.only == "short" else options.publish)
             else:
-                quiz = store.get(options.quiz)
-                if quiz is None:
-                    raise BuildError(f"There is no quiz '{options.quiz}'")
-                stages = ["social"] if options.command == "social" else stages_for(quiz, options.stage)
-                if quiz.publish_at and set(stages) - {"video", "social"}:
+                quiz = find_quiz(store, options.quiz)
+                stages = stages_for(quiz, options.stage)
+                if quiz.publish_at and set(stages) - {"video", "short"}:
                     raise BuildError("This quiz is published. Take it down before changing its clues or pictures")
-                build = Build(store, quiz, source=quiz.source or "auto", voice=options.voice, stages=stages,
-                              report=report, retake=options.command == "redo" and options.stage == "voice")
+                build = Build(store, quiz, source=quiz.source or "auto", voice=options.voice, stages=stages, report=report,
+                              retake=options.stage == "voice", own_voice=options.own_voice)
                 quiz = build.run()
         except Exception as error:
             logging.getLogger("quiz").debug("Build failed", exc_info=True)
@@ -108,8 +134,13 @@ def run(options, store):
             raise
         if job:
             job.done(quiz)
-        print(f"{quiz.id}: {quiz.destination.label}, {quiz.duration:.0f} s, {len(quiz.shots)} pictures"
+        print(f"{quiz.id}: {quiz.destination.label}, {len(quiz.shots)} pictures"
               + (f", live from {quiz.publish_at}" if quiz.publish_at else ", draft"))
+        for name in ("short.mp4", "short-clean.mp4", "cover.jpg", "quiz.mp4"):
+            if quiz.has(name):
+                print(f"  {quiz.file(name)}")
+        for doubt in quiz.short.get("doubts", ()):
+            print(f"  Check before posting: {doubt}")
 
 
 def main(arguments=None):

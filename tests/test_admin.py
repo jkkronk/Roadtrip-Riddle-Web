@@ -10,7 +10,7 @@ from quiz import jobs, pipeline
 from quiz.clues import demo_script
 from quiz.imagery import DemoRoad
 from quiz.store import utcnow
-from quiz.voice import SilentVoice
+from quiz.voice import SilentVoice, Take
 
 BOSS = ("boss", "open sesame")
 LEGACY = ["/clear_daily_highscore", "/clear_quiz", "/new_quiz_random", "/new_quiz/Dublin", "/new_frames", "/new_video"]
@@ -53,11 +53,12 @@ def test_the_overview(client, shelf):
 
 
 def test_starting_a_build(client, started):
-    client.post("/admin/build", auth=BOSS, data={"city": "--now", "source": "demo", "publish": "draft", "social": "1"})
+    client.post("/admin/build", auth=BOSS, data={"city": "--now", "source": "demo", "publish": "draft", "only": "short"})
     command = started[0]
-    assert command[command.index("build"):] == ["build", "--source", "demo", "--draft", "--social", "--", "--now"]
+    assert command[command.index("build"):] == ["build", "--source", "demo", "--draft", "--only", "short", "--", "--now"]
     assert client.get("/admin/job", auth=BOSS).get_json()["title"] == "New quiz: --now"
     assert client.post("/admin/build", auth=BOSS, data={"source": "somewhere"}).status_code == 400
+    assert client.post("/admin/build", auth=BOSS, data={"only": "--help"}).status_code == 400
 
 
 def test_publishing_and_taking_down(client, shelf):
@@ -80,9 +81,29 @@ def test_removing_pictures(client, shelf, started):
     quiz.save()
     client.post(f"/admin/quiz/{quiz.id}/drop", auth=BOSS, data={"file": ["1.jpg", "2.jpg"]})
     assert len(shelf.get(quiz.id).shots) == 10
-    assert started[0][-3:] == ["redo", quiz.id, "video"]
+    assert started[0][-3:] == ["redo", quiz.id, "cut"]
     page = client.post(f"/admin/quiz/{quiz.id}/drop", auth=BOSS, follow_redirects=True).get_data(as_text=True)
     assert "No pictures selected" in page
+
+
+def test_the_page_of_a_short(client, shelf, started):
+    quiz = make_quiz(shelf, "Lisbon")
+    quiz.short = {**demo_script(quiz.destination).short.model_dump(), "doubts": ["The hook: <no proof>"], "article": ""}
+    quiz.shots = [{"file": f"{n}.jpg", "scene": n // 6, "author": "anna", "licence": "CC BY-SA 4.0", "source": f"mapillary/{n}"}
+                  for n in range(12)]
+    quiz.file("frames").mkdir()
+    quiz.file("short.mp4").write_bytes(b"stand-in")
+    quiz.save()
+    page = client.get(f"/admin/quiz/{quiz.id}", auth=BOSS).get_data(as_text=True)
+    assert "&lt;no proof&gt;" in page and "Scene 2" in page and "Photos: anna (Mapillary" in page
+    assert "short-clean.mp4" in page and quiz.short["hook"] in page
+    edit = f"/admin/quiz/{quiz.id}/edit"
+    client.post(edit, auth=BOSS, data={"title": "Another title"})
+    assert shelf.get(quiz.id).short["title"] == "Another title" and started == []
+    client.post(edit, auth=BOSS, data={"hook": "Another hook that is good."})
+    assert started[0][-3:] == ["redo", quiz.id, "short"]
+    answer = client.post(edit, auth=BOSS, data={"hook": "Lisbon is old."}, follow_redirects=True).get_data(as_text=True)
+    assert "gives away the name" in answer
 
 
 def test_admin_media_stays_in_its_folder(client, shelf):
@@ -104,12 +125,13 @@ def test_clearing_the_board_keeps_the_month(client, shelf):
     assert monthly_board() == [("Racer", 60)]
 
 
-def test_the_old_scheduled_job_still_makes_a_quiz(client, shelf, monkeypatch):
+def test_the_old_scheduled_job_still_makes_a_quiz(client, shelf, monkeypatch, small_world):
     """The first version was driven by calling these addresses in this order."""
     monkeypatch.setattr(pipeline, "choose_provider", lambda name: DemoRoad())
-    monkeypatch.setattr(pipeline.clues, "write_script", demo_script)
+    monkeypatch.setattr(pipeline.facts, "look_up", lambda city: None)
+    monkeypatch.setattr(pipeline.clues, "write_script", lambda city, facts: (demo_script(city), []))
     monkeypatch.setattr(pipeline, "choose_voice", lambda name: SilentVoice())
-    monkeypatch.setattr(SilentVoice, "speak", lambda self, line: np.zeros(4410, np.float32))
+    monkeypatch.setattr(SilentVoice, "speak", lambda self, line, mood="game": Take(np.zeros(4410, np.float32), [[line, 0, 0.1]]))
     old = make_quiz(shelf, "Oslo", publish=utcnow() - timedelta(days=1))
     for url, text in (("/clear_daily_highscore", b"cleared"), ("/clear_quiz", b"cleared"), ("/new_quiz/Dublin", b"Dublin"),
                       ("/new_frames", b"Frames created!")):
@@ -130,5 +152,5 @@ def test_a_failing_scheduled_job_says_why_without_the_key(client, monkeypatch):
 
 
 def test_services_show_no_keys(app, monkeypatch):
-    monkeypatch.setenv("GOOGLE_API_KEY", "very-secret")
-    assert ("Google Street View", True) in admin.services()
+    monkeypatch.setenv("MAPILLARY_API_TOKEN", "very-secret")
+    assert ("Mapillary", True) in admin.services()

@@ -7,7 +7,6 @@ venv/
 .env
 .idea/
 *.mp4
-!tests/data/*.mp4
 
 # Quizzes, build status and the session key are made at run time
 /data/*

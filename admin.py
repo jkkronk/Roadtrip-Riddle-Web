@@ -9,7 +9,9 @@ from flask_httpauth import HTTPBasicAuth
 from models import daily_board, hide_daily_board
 from quiz import jobs
 from quiz.destinations import all_destinations
-from quiz.pipeline import Build, BuildError, build_lock, drop_pictures, without_secrets
+from quiz.imagery import SOURCES
+from quiz.pipeline import Build, BuildError, build_lock, drop_pictures, edit_short, without_secrets
+from quiz.short import post_text
 from quiz.store import QUIZ_ID, utcnow
 
 admin = Blueprint("admin", __name__)
@@ -55,7 +57,7 @@ def back(quiz=None):
 def services():
     """Which outside services are set up, for the overview."""
     env = os.environ.get
-    return [("Google Street View", bool(env("GOOGLE_API_KEY"))), ("Mapillary", bool(env("MAPILLARY_API_TOKEN"))),
+    return [("Panoramax", True), ("Mapillary", bool(env("MAPILLARY_API_TOKEN"))),
             ("OpenAI", bool(env("OPENAI_API_KEY"))), ("ElevenLabs", bool(env("ELEVENLABS_API_KEY"))),
             ("Google sign-in", bool(env("GOOGLE_OAUTH_KEY")))]
 
@@ -78,11 +80,14 @@ def job():
 def build():
     city = request.form.get("city", "").strip()[:80]
     publish, source = request.form.get("publish", "draft"), request.form.get("source", "auto")
-    if publish not in ("now", "next", "draft") or source not in ("auto", "google", "mapillary", "demo"):
+    if publish not in ("now", "next", "draft") or source not in SOURCES:
+        abort(400)
+    only = request.form.get("only", "")
+    if only not in ("", "short", "game"):
         abort(400)
     arguments = ["build", "--source", source]
     arguments += {"now": ["--now"], "draft": ["--draft"], "next": []}[publish]
-    arguments += ["--social"] if request.form.get("social") else []
+    arguments += ["--only", only] if only else []
     # '--' keeps a city that starts with a dash from being read as an option.
     arguments += ["--", city] if city else []
     return _start(f"New quiz: {city or 'random city'}", *arguments)
@@ -100,7 +105,8 @@ def _start(title, *arguments, quiz=None):
 def quiz(quiz_id):
     found = quiz_or_404(quiz_id)
     return render_template("admin/quiz.html", quiz=found, job=jobs.status(store()), slot=store().next_free_slot(),
-                           now=utcnow(), has_frames=found.file("frames").is_dir(), board=daily_board(found.id))
+                           now=utcnow(), has_frames=found.file("frames").is_dir(), board=daily_board(found.id),
+                           post=post_text(found) if found.short else "")
 
 
 @admin.post("/admin/quiz/<quiz_id>/<action>")
@@ -124,15 +130,19 @@ def act(quiz_id, action):
         elif action == "redo":
             return _start(f"{found.destination.name}: {request.form['stage']}", "redo", found.id,
                           request.form["stage"], quiz=found)
-        elif action == "social":
-            return _start(f"{found.destination.name}: vertical cut", "social", found.id, quiz=found)
+        elif action == "edit":
+            with build_lock(store()):
+                changed = edit_short(found, request.form)
+            if changed and found.has_pictures:
+                return _start(f"{found.destination.name}: new version of the short", "redo", found.id, "short", quiz=found)
+            flash("Saved.", "success")
         elif action == "drop":
             chosen = request.form.getlist("file")
             if not chosen:
                 raise BuildError("No pictures selected")
             with build_lock(store()):
                 drop_pictures(found, chosen)
-            return _start(f"{found.destination.name}: without {len(chosen)} pictures", "redo", found.id, "video", quiz=found)
+            return _start(f"{found.destination.name}: without {len(chosen)} pictures", "redo", found.id, "cut", quiz=found)
         else:
             abort(404)
     except (BuildError, ValueError) as error:
@@ -198,7 +208,7 @@ def new_quiz(city_name=None):
 
 @admin.route("/new_frames")
 def new_frames():
-    draft = _draft(lambda q: q.duration and not q.shots)
+    draft = _draft(lambda q: q.duration and not q.has_pictures)
     if draft is None:
         return "Failed: create a quiz first\n", 409
     _, problem = _run_now(draft, ["pictures"])
@@ -207,7 +217,7 @@ def new_frames():
 
 @admin.route("/new_video")
 def new_video():
-    draft = _draft(lambda q: q.shots and not q.ready)
+    draft = _draft(lambda q: q.has_pictures and not q.ready)
     if draft is None:
         return "Failed: create frames first\n", 409
     _, problem = _run_now(draft, ["video"], publish=True)

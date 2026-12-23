@@ -3,7 +3,7 @@ Where quizzes live.
 
 Every quiz has its own folder with a manifest (`quiz.json`) next to its video:
 
-    <data>/quizzes/20260114-3f9a1c/quiz.json, quiz.mp4, poster.jpg, halftone.png, frames/...
+    <data>/quizzes/20260114-3f9a1c/quiz.json, short.mp4, quiz.mp4, poster.jpg, frames/...
 
 A quiz is a *draft* until it gets a `publish_at` time. Today's quiz is simply the
 newest one whose time has come, so a build can never take the site down, and a week
@@ -72,6 +72,8 @@ class Quiz:
     # Each clue: text, explanation, and the seconds in the video at which it starts and ends.
     clues: list = field(default_factory=list)
     intro: dict = field(default_factory=dict)
+    # Script of the vertical video (hook, clues, payoff, title, caption, hashtags) and `doubts` about it.
+    short: dict = field(default_factory=dict)
     duration: float = 0.0
     route: list = field(default_factory=list)
     shots: list = field(default_factory=list)
@@ -93,6 +95,11 @@ class Quiz:
     @property
     def ready(self):
         return bool(self.duration) and self.has("quiz.mp4")
+
+    @property
+    def has_pictures(self):
+        """Whether the chosen pictures have been downloaded."""
+        return bool(self.shots) and all(shot.get("file") for shot in self.shots)
 
     @property
     def date(self):
@@ -193,6 +200,7 @@ class Store:
         for quiz in live[keep_frames:keep]:
             shutil.rmtree(quiz.file("frames"), ignore_errors=True)
             shutil.rmtree(quiz.file("audio"), ignore_errors=True)
+            quiz.file("short-clean.mp4").unlink(missing_ok=True)
 
     # Cities stay in the history after their quiz is pruned, so that they are not repeated too soon.
 

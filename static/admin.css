@@ -52,7 +52,7 @@
 .contact-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin-bottom: 14px; }
 .contact-head h2 { margin: 0; }
 .contact-head p { flex: 1; }
-.contact { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.contact { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(96px, 10%), 1fr)); gap: 8px; }
 .contact label { position: relative; cursor: pointer; border-radius: 8px; overflow: hidden; background: #d8dade; }
 .contact img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 .contact span { position: absolute; left: 6px; bottom: 6px; padding: 3px 7px 2px; border-radius: 6px; background: rgb(20 20 20 / 0.8); color: var(--white); font-weight: 800; font-size: 0.85rem; line-height: 1; }
@@ -60,3 +60,30 @@
 .contact label:has(:focus-visible) { outline: 4px solid var(--blue); outline-offset: 1px; }
 .contact label:has(:checked) img { filter: grayscale(1) brightness(0.45); }
 .contact label:has(:checked)::after { content: "Remove"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--white); font-weight: 900; font-size: 1.15rem; box-shadow: inset 0 0 0 5px var(--red); border-radius: 8px; }
+.contact + h3 { margin-top: 18px; }
+#contact h3 { font-weight: 900; font-size: 1.1rem; margin-bottom: 8px; }
+#contact h3 small { font-weight: 600; font-size: 1rem; }
+
+/* The short, with everything needed for posting it */
+.short { display: grid; gap: 28px 40px; }
+.short h2 { margin-top: 26px; }
+.short h2:first-child { margin-top: 0; }
+.short-video { display: grid; gap: 12px; justify-items: start; align-content: start; }
+.short-video video { width: min(100%, 360px); aspect-ratio: 9 / 16; border-radius: 22px; }
+.short-video a:not(.btn) { font-weight: 700; }
+.short-words { min-width: 0; }
+@media (min-width: 860px) { .short { grid-template-columns: 360px 1fr; } }
+.copy { display: grid; gap: 10px; justify-items: start; padding: 16px 18px; border-radius: 14px; background: #f1f2f3; margin-bottom: 10px; }
+.copy p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#post-title { font-weight: 900; font-size: 1.2rem; }
+.lines { display: grid; gap: 16px; }
+.lines label { display: grid; gap: 4px; font-weight: 700; font-size: 0.98rem; min-width: 0; }
+.lines .input { height: 48px; font-size: 1.05rem; font-weight: 600; }
+.lines .line { display: grid; gap: 6px 14px; }
+@media (min-width: 620px) { .lines .line { grid-template-columns: 1fr 200px; } .proof { grid-column: 1 / -1; } }
+.proof { font-size: 0.92rem; padding-left: 14px; box-shadow: inset 3px 0 0 var(--green, #006847); }
+.lines .btn { justify-self: start; }
+.doubts { background: var(--yellow); border-radius: 14px; padding: 18px 20px; margin-bottom: 26px; }
+.doubts ul { display: grid; gap: 6px; }
+.quizzes .tall { width: 72px; aspect-ratio: 9 / 12; justify-self: center; }
+.quizzes em { display: block; font-style: normal; font-weight: 600; line-height: 1.25; }

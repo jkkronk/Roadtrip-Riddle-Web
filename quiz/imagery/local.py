@@ -17,7 +17,7 @@ class PictureFolder(Provider):
     name = "folder"
     needs_route = False
 
-    def __init__(self, folder, credit="", fov=90.0):
+    def __init__(self, folder, credit="", fov=75.0):
         super().__init__()
         self.folder, self.credit, self.fov = Path(folder), credit, fov
         files = [f for f in self.folder.iterdir() if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
@@ -25,11 +25,11 @@ class PictureFolder(Provider):
         if len(self.files) < 2:
             raise ImageryError(f"Need at least two pictures in {folder}")
 
-    def scout(self, route, distances, look_at=None):
-        picks = np.linspace(0, len(self.files) - 1, min(len(distances), len(self.files))).round().astype(int)
-        spots = [route.at(d) if route else (0.0, 0.0) for d in np.linspace(0, route.length if route else 0, len(picks))]
-        return [Shot(*spot, heading=0.0, along=i * 20.0, source=self.files[pick].name, fov=self.fov)
-                for i, (pick, spot) in enumerate(zip(picks, spots))]
+    def plan(self, route, landmark=None):
+        """All pictures as one scene. Of a long film, as many as a video has use for."""
+        picks = np.linspace(0, len(self.files) - 1, min(len(self.files), 140)).round().astype(int)
+        return [Shot(0.0, 0.0, heading=0.0, along=i * 6.0, source=self.files[pick].name, fov=self.fov, author=self.credit)
+                for i, pick in enumerate(picks)], 1.0
 
     def fetch(self, shot):
         return cv2.imread(str(self.folder / shot.source))
@@ -39,12 +39,12 @@ class DemoRoad(Provider):
     """
     Draws a road that starts in the countryside and ends in a city.
 
-    It lets the whole app run, videos included, without any API key.
+    It lets the whole app run, videos included, without a network or any key.
     """
     name = "demo"
-    credit = "Drawn demo road"
-    size = 1280, 560
-    view = 92.0
+    size = 1300, 1300
+    view = 96.0
+    scenes, pictures, spacing = 6, 12, 7.0
 
     @staticmethod
     def find_route(start, end):
@@ -54,11 +54,16 @@ class DemoRoad(Provider):
             points.append(offset(points[-1], heading + 38 * math.sin(step / 7) + 22 * math.sin(step / 3), 100))
         return Route(points[::-1])
 
-    def scout(self, route, distances, look_at=None):
+    def plan(self, route, landmark=None):
         # The road is drawn straight ahead even where the route bends, hence the constant heading.
-        first, span = distances[0], max(1.0, distances[-1] - distances[0])
-        return [Shot(*route.at(d), heading=0.0, along=d, source=f"{d - first:.1f}/{span:.1f}", fov=self.view)
-                for d in distances]
+        shots, length = [], self.pictures * self.spacing
+        for scene in range(self.scenes):
+            start = (route.length - length) * scene / (self.scenes - 1)
+            for i in range(self.pictures):
+                along = start + i * self.spacing
+                shots.append(Shot(*route.at(along), heading=0.0, along=along, source=f"{along:.1f}/{route.length:.1f}",
+                                  fov=self.view, scene=scene))
+        return shots, 1.0
 
     def fetch(self, shot):
         along, length = map(float, shot.source.split("/"))
@@ -69,7 +74,7 @@ def _mix(a, b, t):
     return tuple(int(x + (y - x) * t) for x, y in zip(a, b))
 
 
-def draw_road(along, length, size=(1280, 560), fov=92.0):
+def draw_road(along, length, size=(1300, 1300), fov=96.0):
     """One frame of the demo road, seen `along` metres into a drive of `length` metres."""
     scale = 2
     w, h = size[0] * scale, size[1] * scale

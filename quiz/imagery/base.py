@@ -4,7 +4,7 @@ import logging
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import cv2
 import numpy as np
@@ -32,11 +32,16 @@ class Shot:
     fov: float = 90.0  # horizontal field of view of the saved picture
     file: str = ""
     captured: str = ""
+    scene: int = 0  # pictures of one scene are driven through without a cut
+    drift: float = 0.0  # degrees between where the picture looks and where the car goes next
+    author: str = ""
+    licence: str = ""
+    camera: dict = field(default_factory=dict)  # how to turn the original into this picture
 
     def to_dict(self):
         data = asdict(self)
-        data.update(lat=round(self.lat, 6), lng=round(self.lng, 6), heading=round(self.heading, 1),
-                    along=round(self.along, 1), fov=round(self.fov, 1))
+        data.update(lat=round(self.lat, 6), lng=round(self.lng, 6), heading=round(self.heading, 2),
+                    along=round(self.along, 1), fov=round(self.fov, 2), drift=round(self.drift, 1))
         return data
 
     @classmethod
@@ -53,28 +58,35 @@ def make_session(workers=8):
     return session
 
 
+TITLES = {"mapillary": "Mapillary", "panoramax": "Panoramax"}
+
+
+def credit_for(shot):
+    """Who took a picture and under which licence, as it is shown in the video. Empty if nobody needs a credit."""
+    collection = TITLES.get(shot.source.partition("/")[0])
+    if not collection:
+        return f"Photos: {shot.author}" if shot.author else ""
+    return f"Photos: {shot.author or 'contributors'} / {collection}, {shot.licence}"
+
+
 def looks_blank(image):
     """True for placeholder tiles and broken pictures, which are one flat colour."""
     return image is None or float(np.asarray(image, dtype=np.float32).std(axis=(0, 1)).max()) < 8.0
 
 
 class Provider:
-    """Base class for picture sources. Subclasses implement `scout` and `fetch`."""
+    """Base class for picture sources. Subclasses implement `plan` and `fetch`."""
     name = ""
-    credit = ""
     workers = 8
     needs_route = True
     find_route = staticmethod(find_route)
 
-    def __init__(self):
-        self.session = make_session(self.workers)
-
-    def scout(self, route, distances, look_at=None):
+    def plan(self, route, landmark=None):
         """
-        Choose a picture for each distance along the route, in driving order.
+        Choose the pictures for a drive, in driving order and divided into scenes.
 
-        Points without a usable picture are left out, so the result can be
-        shorter than `distances`.
+        :param landmark: where the drive should end up looking at
+        :return: (shots, how much of what was wanted was found, from 0 to 1)
         """
         raise NotImplementedError
 
@@ -84,7 +96,7 @@ class Provider:
 
     def file_name(self, shot):
         """A name that is the same whenever the same picture is asked for."""
-        key = f"{self.name}|{shot.source}|{shot.heading:.1f}|{shot.fov:.1f}"
+        key = f"{self.name}|{shot.source}|{shot.heading:.1f}"
         return hashlib.sha1(key.encode()).hexdigest()[:16] + ".jpg"
 
     def download(self, shots, folder, progress=None, max_failures=0.25):
@@ -120,7 +132,7 @@ class Provider:
                     index = futures[future]
                     try:
                         ok[index] = future.result()
-                    except requests.RequestException as error:
+                    except (requests.RequestException, cv2.error) as error:
                         log.warning("Picture %d failed: %s", index, type(error).__name__)
                     if progress:
                         progress(done, len(shots))

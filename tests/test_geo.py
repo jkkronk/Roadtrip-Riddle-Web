@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from quiz.geo import DegenerateRoute, Route, angle_diff, approach_distances, bearing, distance_m, offset, smooth_headings
+from quiz.geo import DegenerateRoute, Route, angle_diff, bearing, distance_m, offset, smooth_headings
 
 HOME = (53.35, -6.26)
 
@@ -49,18 +49,6 @@ def test_tail_keeps_the_end_of_the_route():
 def test_a_route_without_length_is_refused():
     with pytest.raises(DegenerateRoute):
         Route([HOME, HOME])
-
-
-@pytest.mark.parametrize("length,count", [(2_500, 100), (9_000, 100), (30_000, 130)])
-def test_the_drive_always_ends_at_the_destination(length, count):
-    """The first version took the first 300 points of the route, and stopped in a field."""
-    distances = approach_distances(length, count)
-    assert len(distances) == count
-    assert distances[-1] == pytest.approx(length)
-    assert distances[0] >= 0
-    steps = [b - a for a, b in zip(distances, distances[1:])]
-    assert min(steps) > 0
-    assert steps[-1] < steps[0]  # slows down for the city
 
 
 def test_smoothing_works_across_north():

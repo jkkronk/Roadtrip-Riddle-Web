@@ -1,41 +1,36 @@
 """
 Collecting the pictures of a drive.
 
-A *provider* knows where to get street-level pictures. It works in two passes:
-`scout` decides which picture to take at each point of the route, using only
-free lookups, and `download` fetches the chosen ones. A route with poor coverage
-is therefore rejected before any picture has been paid for.
+A *provider* knows where to get street-level pictures. It works in two passes: `plan` chooses
+the pictures along a road, using only searches, and `download` fetches the chosen ones. A road
+with poor coverage is therefore rejected before anything else has been done for it.
 """
-from quiz.imagery.base import ImageryError, Provider, Shot
-from quiz.imagery.google import GoogleStreetView
-from quiz.imagery.local import DemoRoad, PictureFolder
-from quiz.imagery.mapillary import Mapillary
+import os
 
-__all__ = ["DemoRoad", "GoogleStreetView", "ImageryError", "Mapillary", "PictureFolder", "Provider",
-           "Shot", "choose_provider"]
+from quiz.imagery.base import ImageryError, Provider, Shot, credit_for
+from quiz.imagery.local import DemoRoad, PictureFolder
+from quiz.imagery.open import Mapillary, OpenStreets, Panoramax
+
+__all__ = ["DemoRoad", "ImageryError", "OpenStreets", "PictureFolder", "Provider", "SOURCES", "Shot", "choose_provider",
+           "credit_for"]
+
+SOURCES = ("auto", "mapillary", "panoramax", "demo")
 
 
 def choose_provider(name="auto", environ=None):
     """
-    Build a provider by name: 'google', 'mapillary', 'demo' or 'auto'.
+    Build a provider by name, see SOURCES.
 
-    'auto' uses whichever service has a key configured, Google first.
+    'auto' searches Panoramax, which needs no key, and Mapillary if it has one.
     """
-    import os
     environ = os.environ if environ is None else environ
-    google_key, mapillary_token = environ.get("GOOGLE_API_KEY"), environ.get("MAPILLARY_API_TOKEN")
-    if name == "auto":
-        name = "google" if google_key else "mapillary" if mapillary_token else None
-        if name is None:
-            raise ImageryError("Set GOOGLE_API_KEY or MAPILLARY_API_TOKEN to collect street pictures")
-    if name == "google":
-        if not google_key:
-            raise ImageryError("GOOGLE_API_KEY is not set")
-        return GoogleStreetView(google_key, quality=environ.get("RR_PICTURE_QUALITY", "high"))
-    if name == "mapillary":
-        if not mapillary_token:
-            raise ImageryError("MAPILLARY_API_TOKEN is not set")
-        return Mapillary(mapillary_token)
+    token = environ.get("MAPILLARY_API_TOKEN")
     if name == "demo":
         return DemoRoad()
+    if name == "mapillary" and not token:
+        raise ImageryError("MAPILLARY_API_TOKEN is not set")
+    if name in ("auto", "open"):
+        return OpenStreets([Mapillary(token), Panoramax()] if token else [Panoramax()])
+    if name in ("mapillary", "panoramax"):
+        return OpenStreets([Mapillary(token) if name == "mapillary" else Panoramax()])
     raise ImageryError(f"Unknown picture source '{name}'")

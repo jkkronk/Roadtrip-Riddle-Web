@@ -42,6 +42,7 @@
         {% endif %}
       </div>
       {% if sketch %}
+      <figure class="map">
       <svg class="sketch" viewBox="0 0 {{ sketch.size }} {{ sketch.size }}" role="img" aria-label="Map of the {{ (quiz.distance_m / 1000) | round(1) }} kilometres we drove into {{ quiz.destination.name }}">
         <path class="way" d="{{ sketch.path }}"/>
         <path class="middle" d="{{ sketch.path }}"/>
@@ -51,6 +52,8 @@
           <rect x="-13" y="-13" width="26" height="26" rx="4" fill="#ffcd00" stroke="#141414" stroke-width="3"/>
         </g>
       </svg>
+      <figcaption>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors</figcaption>
+      </figure>
       {% endif %}
     </div>
   </section>

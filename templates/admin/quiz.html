@@ -14,36 +14,75 @@
   </div>
   <div class="row actions">
     {% if editable and not quiz.ready %}
-    {{ parts.button(quiz, "redo", "Finish the build", "", stage="rest") }}
+    {{ parts.button(quiz, "redo", "Finish the game" if quiz.has("short.mp4") else "Finish the build", "", stage="rest") }}
     {% elif editable %}
     {{ parts.button(quiz, "schedule", "Plan for " ~ slot.astimezone().strftime("%a %-d %b"), "") }}
     {{ parts.button(quiz, "publish", "Put live now", "", "Put this drive live now? It replaces today's.") }}
     {% elif quiz.publish_at %}
     {{ parts.button(quiz, "unpublish", "Take down", confirm="Take this drive down? Running rounds will stop.") }}
     {% endif %}
-    {% if quiz.shots and has_frames %}{{ parts.button(quiz, "social", "Make vertical cut") }}{% endif %}
     {% if board %}{{ parts.button(quiz, "clear-board", "Clear its leaderboard", confirm="Clear the leaderboard of this drive?") }}{% endif %}
     {{ parts.button(quiz, "delete", "Delete", "btn--red", "Delete this drive and its video for good?") }}
   </div>
 
+  {% if quiz.short %}
+  <section class="panel short">
+    <div class="short-video">
+      {% if quiz.has("short.mp4") %}
+      <video controls playsinline preload="metadata" poster="{{ url_for('admin.media', quiz_id=quiz.id, name='cover.jpg') }}" src="{{ url_for('admin.media', quiz_id=quiz.id, name='short.mp4') }}"></video>
+      <a class="btn" href="{{ url_for('admin.media', quiz_id=quiz.id, name='short.mp4', download=1) }}">Download the short</a>
+      <a href="{{ url_for('admin.media', quiz_id=quiz.id, name='short-clean.mp4', download=1) }}">Without music, to add a trending sound</a>
+      <a href="{{ url_for('admin.media', quiz_id=quiz.id, name='cover.jpg', download=1) }}">Cover picture</a>
+      {% else %}<p>The short is not made yet.</p>{% endif %}
+      {% if quiz.has_pictures and has_frames %}{{ parts.button(quiz, "redo", "Make it again" if quiz.has("short.mp4") else "Make the short", stage="short") }}{% endif %}
+    </div>
+    <div class="short-words">
+      {% if quiz.short.doubts %}
+      <div class="doubts"><h2>Check before posting</h2>
+        <ul>{% for doubt in quiz.short.doubts %}<li>{{ doubt }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+      <h2>Post</h2>
+      <div class="copy"><p id="post-title">{{ quiz.short.title }}</p><button class="btn btn--small btn--line" data-copy="post-title">Copy title</button></div>
+      <div class="copy"><p id="post-text">{{ post }}</p><button class="btn btn--small btn--line" data-copy="post-text">Copy text</button></div>
+      <h2>Script</h2>
+      <form class="lines" action="{{ url_for('admin.act', quiz_id=quiz.id, action='edit') }}" method="post">
+        <label>Hook<input class="input" name="hook" value="{{ quiz.short.hook }}" maxlength="120" required></label>
+        {% for clue in quiz.short.clues %}
+        <div class="line">
+          <label>Clue {{ loop.index }}, {{ 4 - loop.index }} point{{ "s" if loop.index < 3 }}<input class="input" name="clue-{{ loop.index }}" value="{{ clue.text }}" maxlength="200" required></label>
+          <label>On the sign<input class="input" name="tag-{{ loop.index }}" value="{{ clue.tag }}" maxlength="18" required></label>
+          {% if clue.evidence %}<p class="proof">{{ clue.evidence }}</p>{% endif %}
+        </div>
+        {% endfor %}
+        <label>After the answer<input class="input" name="payoff" value="{{ quiz.short.payoff }}" maxlength="200" required></label>
+        <label>Title<input class="input" name="title" value="{{ quiz.short.title }}" maxlength="90" required></label>
+        <label>Text of the post<input class="input" name="caption" value="{{ quiz.short.caption }}" maxlength="220" required></label>
+        <label>Hashtags<input class="input" name="hashtags" value="{{ quiz.short.hashtags | join(' ') }}" maxlength="200"></label>
+        <button class="btn btn--small">Save</button>
+        <p>Only lines that you change are recorded again.{% if quiz.short.article %} Facts come from <a href="{{ quiz.short.article }}" rel="noreferrer">Wikipedia</a>.{% endif %}</p>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+
   <div class="shop-cols shop-cols--quiz">
     <section class="panel">
-      <h2>Video</h2>
+      <h2>Drive for the site</h2>
       {% if quiz.has("quiz.mp4") %}
       <video controls preload="metadata" src="{{ url_for('admin.media', quiz_id=quiz.id, name='quiz.mp4') }}"></video>
-      {% else %}<p>Not rendered yet.</p>{% endif %}
+      {% else %}<p>Not made yet.</p>{% endif %}
       <div class="row">
-        {% if quiz.shots and has_frames %}{{ parts.button(quiz, "redo", "Render again", stage="video") }}{% endif %}
+        {% if quiz.has_pictures and has_frames %}{{ parts.button(quiz, "redo", "Make it again" if quiz.has("quiz.mp4") else "Make it", stage="video") }}{% endif %}
         {% if quiz.has("quiz.mp4") %}<a href="{{ url_for('admin.media', quiz_id=quiz.id, name='quiz.mp4', download=1) }}">Download</a>{% endif %}
-        {% if quiz.has("social.mp4") %}<a href="{{ url_for('admin.media', quiz_id=quiz.id, name='social.mp4', download=1) }}">Download vertical cut</a>{% endif %}
       </div>
     </section>
     <section class="panel">
-      <h2>Clues</h2>
+      <h2>Clues on the site</h2>
       <ol class="script">
         {% for clue in quiz.clues %}<li><strong>{{ clue.text }}</strong><span>{{ clue.explanation }}</span></li>{% endfor %}
       </ol>
-      {% if editable %}<div class="row">{{ parts.button(quiz, "redo", "Write new clues", stage="script") }}{% if quiz.clues %}{{ parts.button(quiz, "redo", "Record the host again", stage="voice") }}{% endif %}</div>{% endif %}
+      {% if editable %}<div class="row">{{ parts.button(quiz, "redo", "Write a new script", confirm="Write a new script for the short and the game?", stage="script") }}{% if quiz.clues %}{{ parts.button(quiz, "redo", "Record the host again", stage="voice") }}{% endif %}</div>{% endif %}
     </section>
   </div>
 
@@ -51,17 +90,20 @@
     <form action="{{ url_for('admin.act', quiz_id=quiz.id, action='drop') }}" method="post" id="contact">
       <div class="contact-head">
         <h2>{{ quiz.shots | length }} pictures</h2>
-        {% if quiz.shots and has_frames %}
+        {% if quiz.has_pictures and has_frames %}
         <p>Click the ones that spoil the drive, such as a lorry or a tunnel wall.</p>
-        <button class="btn btn--small" disabled>Remove and render again</button>
+        <button class="btn btn--small" disabled>Remove and make the videos again</button>
         {% endif %}
       </div>
-      {% if quiz.shots and has_frames %}
+      {% if quiz.has_pictures and has_frames %}
+      {% for shots in quiz.shots | groupby("scene", default=0) %}
+      <h3>Scene {{ loop.index }}{% if shots.list[0].author %} <small>by {{ shots.list[0].author }}</small>{% endif %}</h3>
       <div class="contact">
-        {% for shot in quiz.shots %}
-        <label><input type="checkbox" name="file" value="{{ shot.file }}"><img src="{{ url_for('admin.media', quiz_id=quiz.id, name='frames/' ~ shot.file) }}" alt="Picture {{ loop.index }}" loading="lazy"><span>{{ loop.index }}{% if shot.captured and shot.captured | length < 10 %}, {{ shot.captured }}{% endif %}</span></label>
+        {% for shot in shots.list %}
+        <label><input type="checkbox" name="file" value="{{ shot.file }}"><img src="{{ url_for('admin.media', quiz_id=quiz.id, name='frames/' ~ shot.file) }}" alt="Scene {{ shots.grouper + 1 }}, picture {{ loop.index }}" loading="lazy"></label>
         {% endfor %}
       </div>
+      {% endfor %}
       {% elif quiz.shots %}<p>The pictures of older drives are removed to save space.</p>{% endif %}
     </form>
     {% if editable %}

@@ -108,24 +108,6 @@ class Route:
         return Route([self.at(start), *keep])
 
 
-def approach_distances(length, count, cruise_step=42.0, arrive_step=12.0):
-    """
-    Where along a route to take `count` pictures so that the drive ends at its end.
-
-    Pictures are `cruise_step` metres apart far out and tighten to `arrive_step`
-    as the car rolls into the city, so the arrival is slow and detailed. If the
-    route is too short every step shrinks by the same factor.
-    """
-    if count < 2:
-        return [length]
-    back = np.linspace(0, 1, count - 1)
-    steps = arrive_step + (cruise_step - arrive_step) * np.clip(back * 1.5, 0, 1) ** 1.2
-    if steps.sum() > length:
-        steps *= length / steps.sum()
-    from_end = np.concatenate([[0.0], np.cumsum(steps)])
-    return [max(0.0, float(length - d)) for d in from_end[::-1]]
-
-
 def smooth_headings(headings, sigma=1.0):
     """Low-pass a series of compass headings without tripping over the 360/0 wrap."""
     if len(headings) < 3:

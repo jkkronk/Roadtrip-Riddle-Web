@@ -3,9 +3,10 @@
 {% macro line(quiz, state) %}
 <li>
   <a href="{{ url_for('admin.quiz', quiz_id=quiz.id) }}">
-    {% if quiz.has("poster.jpg") %}<img src="{{ url_for('admin.media', quiz_id=quiz.id, name='poster.jpg') }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
+    {% if quiz.has("cover.jpg") %}<img class="tall" src="{{ url_for('admin.media', quiz_id=quiz.id, name='cover.jpg') }}" alt="" loading="lazy">{% elif quiz.has("poster.jpg") %}<img src="{{ url_for('admin.media', quiz_id=quiz.id, name='poster.jpg') }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
     <span><strong>{{ quiz.destination.label }}</strong>
-      <small>{{ state }}{% if quiz.duration %}, {{ quiz.duration | round | int }} s{% endif %}{% if quiz.shots %}, {{ quiz.shots | length }} pictures{% endif %}</small></span>
+      {% if quiz.short %}<em>{{ quiz.short.hook }}</em>{% endif %}
+      <small>{{ state }}{% if quiz.short.seconds %}, {{ quiz.short.seconds | round | int }} s{% endif %}{% if quiz.short.doubts %}, facts to check{% endif %}</small></span>
   </a>
 </li>
 {% endmacro %}
@@ -15,7 +16,7 @@
   {{ parts.job_panel(job) }}
   <div class="shop-cols">
     <section class="panel panel--yellow">
-      <h1 class="title">Build a drive</h1>
+      <h1 class="title">Make a short</h1>
       <form class="build" action="{{ url_for('admin.build') }}" method="post">
         <div class="field">
           <label for="city">City</label>
@@ -23,11 +24,19 @@
           <datalist id="cities">{% for city in cities %}<option value="{{ city }}">{% endfor %}</datalist>
         </div>
         <div class="field">
+          <label for="only">Make</label>
+          <select class="input" id="only" name="only">
+            <option value="">A short and the game on the site</option>
+            <option value="short">Only a short, for TikTok, Reels and Shorts</option>
+            <option value="game">Only the game on the site</option>
+          </select>
+        </div>
+        <div class="field">
           <label for="source">Pictures from</label>
           <select class="input" id="source" name="source">
-            <option value="auto">Whatever is set up</option>
-            <option value="google">Google Street View</option>
-            <option value="mapillary">Mapillary</option>
+            <option value="auto">All open sources</option>
+            <option value="panoramax">Panoramax only</option>
+            <option value="mapillary">Mapillary only</option>
             <option value="demo">Drawn demo road</option>
           </select>
         </div>
@@ -39,7 +48,6 @@
             <option value="now">Put it live right away</option>
           </select>
         </div>
-        <label class="check"><input type="checkbox" name="social" value="1"> Also make the vertical cut for social media</label>
         <button class="btn">Build</button>
       </form>
       <ul class="services" aria-label="Services">
@@ -60,7 +68,7 @@
       {% if drafts %}
       <section class="panel">
         <h2>Drafts</h2>
-        <ul class="quizzes">{% for quiz in drafts %}{{ line(quiz, "ready to publish" if quiz.ready else "unfinished") }}{% endfor %}</ul>
+        <ul class="quizzes">{% for quiz in drafts %}{{ line(quiz, "ready to publish" if quiz.ready else "short only" if quiz.has("short.mp4") else "unfinished") }}{% endfor %}</ul>
       </section>
       {% endif %}
       {% if past %}

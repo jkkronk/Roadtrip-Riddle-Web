@@ -34,8 +34,24 @@ if (remove) {
   const update = () => {
     const count = contact.querySelectorAll(":checked").length;
     remove.disabled = count === 0;
-    remove.textContent = count ? `Remove ${count} and render again` : "Remove and render again";
+    remove.textContent = count ? `Remove ${count} and make the videos again` : "Remove and make the videos again";
   };
   contact.addEventListener("change", update);
   update();
+}
+
+// Texts for the apps, one tap away.
+for (const button of document.querySelectorAll("[data-copy]")) {
+  const label = button.textContent;
+  button.addEventListener("click", async () => {
+    const text = document.getElementById(button.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(text.textContent);
+      button.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(text);
+      button.textContent = "Selected, copy it now";
+    }
+    setTimeout(() => { button.textContent = label; }, 1800);
+  });
 }
