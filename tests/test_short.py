@@ -92,6 +92,12 @@ def test_captions_follow_the_host():
     assert rows.min() > 1000 and rows.max() < 1500 and columns.max() < 960
 
 
+def test_names_stay_together():
+    groups = Captions._groups(words("A red bridge that belongs in San Francisco. Next."))
+    assert [" ".join(word for word, _, _ in group) for group in groups] == \
+        ["A red bridge", "that belongs", "in San Francisco.", "Next."]
+
+
 def test_everything_important_stays_clear_of_the_buttons(quiz, takes):
     """The apps cover the top and the bottom, and on the lower half also the right side."""
     plan = Timeline.plan(takes)

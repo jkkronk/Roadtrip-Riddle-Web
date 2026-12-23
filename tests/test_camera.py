@@ -63,6 +63,22 @@ def test_between_two_pictures_it_shows_what_a_camera_there_would_see(road):
     assert likeness(seen) > likeness(dissolve) + 0.1
 
 
+def test_uneven_exposure_leaves_no_edges(road, tmp_path):
+    """One picture is darker. Where it ends and the one before goes on, there must not be a line."""
+    shots, folder = road
+    for n, shot in enumerate(shots[:5]):
+        image = cv2.imread(str(folder / shot.file))
+        cv2.imwrite(str(tmp_path / shot.file), cv2.convertScaleAbs(image, alpha=0.7 if n == 2 else 1.0))
+    drive, uneven = (Drive(shots[:5], where, [(0, 4)]) for where in (folder, tmp_path))
+
+    def road_ahead(drive, share):
+        return drive.frame(0, (270, 480), share=share)[330:470, 60:120].mean(axis=(1, 2))
+    for share in (0.3, 0.4, 0.45):
+        ratio = road_ahead(uneven, share) / road_ahead(drive, share)
+        assert np.abs(np.diff(ratio)).max() < 0.05
+        assert np.ptp(ratio) < 0.25
+
+
 def test_one_picture_is_enough_for_a_scene(road):
     shots, folder = road
     drive = Drive(shots[:1], folder, [(0, 3)])

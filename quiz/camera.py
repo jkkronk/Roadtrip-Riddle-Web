@@ -264,7 +264,10 @@ class Drive:
         # Even out the exposure within a scene, so that it does not flicker.
         for i, shot in enumerate(shots):
             around = np.mean([look[2] for look in looks[max(0, i - 3):i + 4]], axis=0)
-            self._levels[shot.file] = np.clip((around / np.maximum(looks[i][2], 1.0)) ** 0.8, 0.75, 1.3)
+            ratio = around / np.maximum(looks[i][2], 1.0)
+            # Mostly brightness: a red bus in one picture must not make its road green.
+            level = around.mean() / max(looks[i][2].mean(), 1.0)
+            self._levels[shot.file] = np.clip(level ** 0.8 * (ratio / level) ** 0.2, 0.75, 1.3)
         curve = self._grade(np.concatenate([look[3].reshape(-1, 3) for look in looks]))
         slope = self._road_light([look[3] for look in looks], scene.floor)
         self._curves.update((shot.file, (curve, slope)) for shot in shots)
@@ -545,6 +548,22 @@ class Drive:
         return cv2.remap(picture, self._full(u, size), self._full(v, size),
                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
+    @staticmethod
+    def _change(first, second, shared):
+        """
+        How much brighter or darker, per colour, the second view is than the first, for every grid point.
+
+        It is measured where both views show the same things, and carried on to where only one of them shows anything.
+        """
+        rows, columns = shared.shape
+        first, second = (cv2.resize(v, (columns, rows), interpolation=cv2.INTER_AREA).astype(np.float32) for v in (first, second))
+        marks = np.dstack([np.clip(second - first, -90, 90), np.ones((rows, columns), np.float32)])
+        marks *= shared[..., None].astype(np.float32)
+        total = np.zeros_like(marks)
+        for reach, weight in ((2.5, 1.0), (8, 0.1), (25, 0.01)):
+            total += weight * cv2.GaussianBlur(marks, (0, 0), reach)
+        return total[..., :3] / (total[..., 3:] + 1e-3)
+
     def scene_at(self, seconds):
         return next((s for s in self.scenes if seconds < s.end), self.scenes[-1])
 
@@ -586,10 +605,12 @@ class Drive:
         weight = later * here[1]
         rest = (1 - weight) * here[0]
         blend = np.where(weight + rest > 1e-3, weight / (weight + rest + 1e-9), later).astype(np.float32)
-        if blend.max() < 0.004:
-            return self._sample(self._picture(scene.shots[i]), *maps[0], size)
-        if blend.min() > 0.996:
-            return self._sample(self._picture(scene.shots[i + 1]), *maps[1], size)
+        if part < 0.002 or part > 0.998:
+            n = round(part)
+            return self._sample(self._picture(scene.shots[i + n]), *maps[n], size)
         views = [self._sample(self._picture(scene.shots[n]), *m, size) for n, m in zip((i, i + 1), maps)]
-        blend = self._full(blend, size)
-        return cv2.blendLinear(views[0], views[1], 1 - blend, blend)
+        change = self._change(*views, here[0] * here[1] * (0.1 + trust))
+        cover = self._full(blend, size)
+        # The light changes evenly from one picture to the next, whichever of the two is seen in a place.
+        return cv2.add(cv2.blendLinear(views[0], views[1], 1 - cover, cover),
+                       self._full((part - blend)[..., None] * change, size), dtype=cv2.CV_8U)

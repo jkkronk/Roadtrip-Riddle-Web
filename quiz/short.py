@@ -233,9 +233,10 @@ class Captions:
                 groups.append([item])
             else:
                 last.append(item)
-        # 'lost most / of its buildings' reads better than 'lost most of / its buildings'.
+        # 'lost most / of its buildings' reads better than 'lost most of / its buildings', and names stay together.
         for a, b in zip(groups, groups[1:]):
-            while len(a) > 1 and len(b) < 4 and a[-1][0].lower() in SMALL_WORDS:
+            while len(a) > 1 and len(b) < 4 and (
+                    a[-1][0].lower() in SMALL_WORDS or (a[-1][0].istitle() and a[-1][0].isalpha() and b[0][0].istitle())):
                 b.insert(0, a.pop())
         return groups
 
