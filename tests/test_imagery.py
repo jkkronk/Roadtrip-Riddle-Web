@@ -9,7 +9,7 @@ import requests
 
 from quiz.geo import Route, angle_diff, bearing, distance_m, offset
 from quiz.imagery import DemoRoad, ImageryError, PictureFolder, Provider, Shot, choose_provider, credit_for, lens, scenes
-from quiz.imagery.audition import judge
+from quiz.imagery.audition import judge, stands_out
 from quiz.imagery.open import Mapillary, OpenStreets, Panoramax, Picture, Source
 
 START = (53.35, -6.26)
@@ -223,6 +223,14 @@ def test_a_scene_loses_marks_for_the_car_and_for_having_nothing_to_see():
     assert judge(views(paint(slice(0, 270), 170)), 100)[0] < 0.6
 
 
+def test_dirt_on_the_lens_is_noticed():
+    def dirt(image):
+        clear = image.copy()
+        cv2.ellipse(image, (250, 280), (60, 120), 0, 0, 360, (140, 140, 140), -1)
+        image[:] = cv2.addWeighted(image, 0.9, clear, 0.1, 0)
+    assert judge(views(dirt), 100)[0] < 0.5
+
+
 def test_equipment_in_the_sky_of_every_360_degree_picture_is_noticed():
     def rig(image):
         cv2.ellipse(image, (250, 0), (110, 110), 0, 0, 180, (30, 30, 30), -1)
@@ -249,6 +257,54 @@ def test_a_landmark_nobody_can_see_is_left_out():
     square = [snap(9000 + n * 5, "s", right=0) for n in range(8)]
     shelf = Shelf([*drive(0, 8950), *square], lambda p: np.zeros((300, 400, 3), np.uint8) if p.sequence == "s" else street(p.id))
     assert {shot.author for shot in OpenStreets([shelf]).plan(STRAIGHT, landmark)[0]} == {"driver a"}
+
+
+def test_a_tall_landmark_is_seen_from_further_away():
+    landmark = offset(END, 0, 0)
+    spots = [snap(9000 - away, "s", right=0, sphere=True) for away in range(30, 420, 5)]
+
+    def middle(height):
+        return np.median([distance_m(p.point, landmark) for p, _ in scenes.landmark_view(spots, landmark, height)])
+    assert middle(0) < 100 and 200 < middle(330) < 400
+
+
+def tower(visible, clouds=0):
+    """A street with houses on both sides, and a tower at its end that reaches 40 degrees up."""
+    image = street(f"clouds {clouds}", (500, 500)).astype(np.float32)
+    image[:300] = 215 + (image[:300] - 125) * clouds
+    image = np.clip(image, 0, 255).astype(np.uint8)
+    if visible:
+        cv2.fillPoly(image, [np.array([[247, 75], [255, 75], [275, 260], [227, 260]])], (60, 75, 90))
+    cv2.fillPoly(image, [np.array([[0, 60], [150, 215], [350, 215], [500, 60], [500, 260], [0, 260]])], (80, 90, 100))
+    return image
+
+
+@pytest.mark.parametrize("clouds", [0, 0.6])
+def test_a_tower_is_recognised_against_the_sky(clouds):
+    assert stands_out(tower(True, clouds), 100, 40) > 0.7
+    assert stands_out(tower(False, clouds), 100, 40) < 0.4
+
+
+def test_the_last_scene_is_taken_from_where_the_tower_can_be_seen():
+    landmark = offset(END, 0, 150)
+    # One car went closer along the street, where trees are in the way. The other one was further away.
+    hidden = [snap(9000 - n * 5, "hidden", right=0) for n in range(9)]
+    clear = [snap(8960 - n * 5, "clear", right=60, compass=-10) for n in range(9)]
+
+    def looks(picture):
+        return tower(picture.sequence == "clear")[60:435] if picture.sequence in ("clear", "hidden") else street(picture.id)
+    shots, _ = OpenStreets([Shelf([*drive(0, 8800), *hidden, *clear], looks)]).plan(STRAIGHT, landmark, 160)
+    last = [shot for shot in shots if shot.scene == 6]
+    assert {shot.author for shot in last} == {"driver clear"}
+    assert all(abs(angle_diff(shot.heading + shot.aim, bearing((shot.lat, shot.lng), landmark))) < 0.2 for shot in last)
+
+
+def test_corners_are_avoided():
+    corner = offset(START, 0, 1000)
+    points = [offset(START, 0, n * 6) for n in range(166)] + [offset(corner, 90, n * 6) for n in range(12)]
+    pictures = [(Picture("mapillary", str(n), *point, 0.0, "s", width=3000, height=2250), n * 6.0) for n, point in enumerate(points)]
+    chosen = scenes.choose(pictures, {p.id: 0.0 for p, _ in pictures}, 1100, count=4)
+    assert all(int(group[-1].id) <= 168 for group in chosen)
 
 
 def test_the_view_follows_the_car_around_a_corner():
@@ -363,6 +419,28 @@ def test_one_collection_may_be_down():
     assert mark > 0.9 and shots
     with pytest.raises(ImageryError, match="None of the picture sources"):
         OpenStreets([Down([])]).plan(STRAIGHT)
+
+
+def test_a_download_that_breaks_off_is_tried_again():
+    source, tries = Panoramax(), []
+
+    def get(url, timeout):
+        tries.append(url)
+        if len(tries) < 3:
+            raise requests.exceptions.ChunkedEncodingError("broke off")
+        return SimpleNamespace(content=cv2.imencode(".png", street("a"))[1].tobytes(), raise_for_status=lambda: None)
+    source.session, source._urls = SimpleNamespace(get=get), {"p": "https://y"}
+    assert source.download("p").shape == (300, 400, 3) and len(tries) == 3
+
+
+def test_a_later_build_knows_where_the_pictures_are():
+    first = panoramax([item()])
+    (picture,), _ = first.search((0, 0, 1, 1))
+    shot = Shot.from_dict(OpenStreets._scene(0, [(picture, 0.0)], STRAIGHT)[0].to_dict())
+    later, asked = Panoramax(), []
+    later.session = SimpleNamespace(get=lambda url, timeout: asked.append(url) or SimpleNamespace(
+        content=cv2.imencode(".png", street("a", (800, 400)))[1].tobytes(), raise_for_status=lambda: None))
+    assert OpenStreets([later]).fetch(shot) is not None and asked == ["https://y"]
 
 
 def test_pictures_come_back_plain():

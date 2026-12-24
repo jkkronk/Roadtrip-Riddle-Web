@@ -36,7 +36,9 @@ class Shot:
     drift: float = 0.0  # degrees between where the picture looks and where the car goes next
     author: str = ""
     licence: str = ""
+    url: str = ""  # where to download the original, if it stays in the same place
     camera: dict = field(default_factory=dict)  # how to turn the original into this picture
+    aim: float = 0.0  # degrees from the middle of the picture to what the camera should look at
     floor: float = 0.0  # share of the height above the car's own bonnet or roof, or 0 if nobody has looked
 
     def to_dict(self):
@@ -82,11 +84,12 @@ class Provider:
     needs_route = True
     find_route = staticmethod(find_route)
 
-    def plan(self, route, landmark=None):
+    def plan(self, route, landmark=None, height=0.0):
         """
         Choose the pictures for a drive, in driving order and divided into scenes.
 
         :param landmark: where the drive should end up looking at
+        :param height: of the landmark in metres, if it is tall
         :return: (shots, how good the drive is, from 0 to 1)
         """
         raise NotImplementedError

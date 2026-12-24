@@ -228,6 +228,8 @@ class Scene:
     turns: np.ndarray = field(default=None, repr=False)  # camera to world, per picture
     places: np.ndarray = field(default=None, repr=False)  # metres, per picture
     calm: np.ndarray = field(default=None, repr=False)  # yaw, pitch and roll of the smoothed camera, per picture
+    aim: np.ndarray = field(default=None, repr=False)  # degrees to the right at which there is something to see, per picture
+    look: np.ndarray = field(default=None, repr=False)  # like `calm`, but turned towards that
     marks: np.ndarray = field(default=None, repr=False)  # share of the way at which each picture is reached
     sizes: list = field(default_factory=list, repr=False)
     streets: list = field(default_factory=list, repr=False)  # see STREET, per pair of pictures
@@ -364,6 +366,8 @@ class Drive:
         raw = np.array([angles(t) for t in turns])
         raw = np.degrees(np.unwrap(np.radians(raw), axis=0))
         scene.calm = self._smooth(raw, 2.2)
+        scene.look = scene.calm
+        scene.aim = self._smooth(np.array([[shot.aim] for shot in shots], float), 2.2)[:, 0]
         # Positions are only roughly known. Averaging neighbouring steps keeps the speed even.
         steps = self._smooth(steps[:, None], 1.0)[:, 0] if len(steps) else np.zeros(0)
         swing = np.abs(np.diff(raw[:, 0])) / 6  # turning on the spot counts as if six degrees were a metre
@@ -423,6 +427,10 @@ class Drive:
         # Look up a little: the sky and the houses say more about a place than the road does.
         up, down = min(u for u, _ in rise), min(d for _, d in rise)
         scene.rise = min(up - half * self.overscan, max(half * self.overscan - down, half * 0.12))
+        # Turn towards what there is to see, as far as the pictures reach.
+        room = min(shot.fov / 2 for shot in scene.shots) - math.degrees(math.atan(half * self.overscan * wide / high))
+        turned = np.clip(scene.aim, -max(0.0, room), max(0.0, room))
+        scene.look = scene.calm + np.stack([turned, 0 * turned, 0 * turned], axis=1)
         return half
 
     @staticmethod
@@ -472,7 +480,7 @@ class Drive:
     def _pose(self, scene, i, part):
         place = scene.places[i] + (scene.places[i + 1] - scene.places[i]) * part
         # A curve through the smoothed angles, so that turns start and stop softly.
-        calm = scene.calm
+        calm = scene.look
         before = (calm[i + 1] - calm[i - 1]) / 2 if i else calm[i + 1] - calm[i]
         after = (calm[i + 2] - calm[i]) / 2 if i + 2 < len(calm) else calm[i + 1] - calm[i]
         t, t2, t3 = part, part ** 2, part ** 3
@@ -588,7 +596,7 @@ class Drive:
         share = smoothstep((seconds - scene.start) / max(0.1, scene.end - scene.start) * 0.5 + 0.25) * 2 - 0.3125
         place = scene.places[0] + rotation(scene.shots[0].drift)[:, 2] * self.creep * share
         gx, gy = self._grid(size)
-        u, v = self._project(scene, 0, place, rotation(*scene.calm[0]), half, size, gx, gy, STREET)
+        u, v = self._project(scene, 0, place, rotation(*scene.look[0]), half, size, gx, gy, STREET)
         return self._sample(self._picture(scene.shots[0]), u, v, size)
 
     def _sample(self, picture, u, v, size):

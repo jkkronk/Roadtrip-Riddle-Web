@@ -25,7 +25,7 @@ class PictureFolder(Provider):
         if len(self.files) < 2:
             raise ImageryError(f"Need at least two pictures in {folder}")
 
-    def plan(self, route, landmark=None):
+    def plan(self, route, landmark=None, height=0.0):
         """All pictures as one scene. Of a long film, as many as a video has use for."""
         picks = np.linspace(0, len(self.files) - 1, min(len(self.files), 140)).round().astype(int)
         return [Shot(0.0, 0.0, heading=0.0, along=i * 6.0, source=self.files[pick].name, fov=self.fov, author=self.credit)
@@ -54,7 +54,7 @@ class DemoRoad(Provider):
             points.append(offset(points[-1], heading + 38 * math.sin(step / 7) + 22 * math.sin(step / 3), 100))
         return Route(points[::-1])
 
-    def plan(self, route, landmark=None):
+    def plan(self, route, landmark=None, height=0.0):
         # The road is drawn straight ahead even where the route bends, hence the constant heading.
         shots, length = [], self.pictures * self.spacing
         for scene in range(self.scenes):

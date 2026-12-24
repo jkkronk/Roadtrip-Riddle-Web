@@ -16,6 +16,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 
 import numpy as np
+import requests
 
 from quiz import audio, clues, facts, short
 from quiz.camera import Drive
@@ -92,18 +93,25 @@ def find_drive(destination, provider, tries=8):
     Starts are tried in all directions around the city. The first road that is good enough wins,
     and otherwise the best one.
     """
-    best, best_mark, turn = None, 0.0, random.uniform(0, 360)
+    best, best_mark, turn, trouble = None, 0.0, random.uniform(0, 360), None
     for bearing in random.sample(range(tries), tries):
         start = offset(destination.point, turn + bearing * 360 / tries, START_DISTANCE)
-        route = provider.find_route(start, destination.point)
+        try:
+            route = provider.find_route(start, destination.point)
+        except requests.RequestException as error:
+            log.warning("No route from %.4f,%.4f: %s", *start, type(error).__name__)
+            trouble = error
+            continue
         if route is None or not 2_500 < route.length < LONGEST_DETOUR:
             continue
-        shots, mark = provider.plan(route, destination.point)
+        shots, mark = provider.plan(route, destination.point, destination.height)
         log.info("Route of %.1f km from %.4f,%.4f gets %.0f of 100", route.length / 1000, *start, mark * 100)
         if shots and mark > best_mark:
             best, best_mark = (route, shots), mark
         if best_mark >= GOOD_ENOUGH:
             break
+    if trouble and not best:
+        raise BuildError("The route planner did not answer. Try again later") from trouble
     return best
 
 
@@ -273,7 +281,8 @@ class Build:
         shots = [Shot.from_dict(shot) for shot in self.quiz.shots]
         if self.quiz.has_pictures and self.provider.needs_route and self.quiz.route:
             # They were collected before, so somebody wants other ones.
-            shots, _ = self.provider.plan(Route(self.quiz.route), self.quiz.destination.point)
+            place = self.quiz.destination
+            shots, _ = self.provider.plan(Route(self.quiz.route), place.point, place.height)
         if not shots:
             raise BuildError("No pictures found along this road. Take another one")
         folder = self.quiz.file("frames")

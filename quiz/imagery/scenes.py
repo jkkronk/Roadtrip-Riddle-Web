@@ -59,6 +59,13 @@ def directions(group, otherwise):
     return smooth_headings(result)
 
 
+def _turn(scene):
+    """How much of a corner there is in a scene, from 0 to 1. Upright videos show little of what is around a corner."""
+    part = max(1, len(scene) // 5)
+    before, after = (bearing(a.point, b.point) for a, b in ((scene[0], scene[part]), (scene[-1 - part], scene[-1])))
+    return min(1.0, max(0.0, abs(angle_diff(before, after)) - 15) / 30)
+
+
 def _windows(pictures, off, taste):
     """Possible scenes: (value, start, end, pictures). The value says how good it would look."""
     for group, places in runs(pictures):
@@ -71,7 +78,7 @@ def _windows(pictures, off, taste):
             scene = [group[i] for i in chosen]
             start, end = float(places[chosen[0]]), float(places[chosen[-1]])
             gap = (end - start) / (len(chosen) - 1)
-            crooked = np.mean([off[p.id] for p in scene])
+            crooked = np.mean([off[p.id] for p in scene]) + _turn(scene)
             value = 1.0 + min(1.0, (end - start) / 80) - 0.07 * max(0.0, gap - 4) + np.mean([p.worth for p in scene]) - crooked
             mark = taste(scene)
             if mark is not None:
@@ -118,22 +125,30 @@ def choose(pictures, off, length, taste=lambda scene: 0.0, count=SCENES):
     return None
 
 
-def landmark_view(pictures, target):
+def farthest(height):
+    """From how many metres away a landmark of this height is still worth looking at."""
+    return max(190.0, min(1.6 * height, 480.0))
+
+
+def landmark_view(pictures, target, height=0.0):
     """
     A short scene that looks at the landmark, or None: [(picture, heading)].
 
     A 360 degree picture can be turned towards it. Any other one has to look at it already.
+
+    :param height: of the landmark in metres, if it is tall
     """
+    # Close enough to recognise it, and far enough to see all of it.
+    best_place = max(65.0, min(height, 330.0))
     seen = []
     for picture in pictures:
         away = distance_m(picture.point, target)
-        if not 18 < away < 190 or (picture.sphere and away > 130):
+        if not 18 < away < farthest(height) or (picture.sphere and away > 0.7 * farthest(height)):
             continue
         direction = bearing(picture.point, target)
         if not picture.sphere and abs(angle_diff(picture.compass, direction)) > min(24, picture.fov * 0.32):
             continue
-        # Close enough to recognise it, and far enough to see all of it.
-        seen.append((picture, direction, picture.worth + 0.6 - abs(math.log(away / 65)) * 0.6))
+        seen.append((picture, direction, picture.worth + 0.6 - abs(math.log(away / best_place)) * 0.6))
     cars = {}
     for item in seen:
         cars.setdefault((item[0].source, item[0].sequence), []).append(item)

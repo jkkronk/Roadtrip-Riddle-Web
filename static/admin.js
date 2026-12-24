@@ -29,7 +29,7 @@ if (job) {
 }
 
 const contact = document.getElementById("contact");
-const remove = contact?.querySelector("button");
+const remove = contact?.querySelector(".contact-head button");
 if (remove) {
   const update = () => {
     const count = contact.querySelectorAll(":checked").length;
@@ -37,6 +37,14 @@ if (remove) {
     remove.textContent = count ? `Remove ${count} and make the videos again` : "Remove and make the videos again";
   };
   contact.addEventListener("change", update);
+  for (const button of contact.querySelectorAll("[data-scene]")) {
+    button.addEventListener("click", () => {
+      const boxes = [...button.closest("h3").nextElementSibling.querySelectorAll("input")];
+      const all = boxes.every((box) => box.checked);
+      for (const box of boxes) box.checked = !all;
+      update();
+    });
+  }
   update();
 }
 

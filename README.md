@@ -5,7 +5,10 @@ city while a host gives clues. Name the city before the car gets there.
 
 Play it at https://roadtrip-riddle.onrender.com
 
-<img src="misc/short.jpg" alt="Six moments of a short: the hook on a yellow sign, the clues on a green one, the countdown and the answer">
+<img src="misc/short.jpg" alt="Six moments of a short: the hook on a yellow sign, the clues on a green one, the countdown and the answer in front of the Eiffel Tower">
+
+<sup>Street pictures: immergis / Panoramax, Etalab 2.0</sup>
+
 <img src="misc/home.png" alt="The home page, a yellow road sign that asks: where are we going?">
 
 ## Try it without any keys
@@ -30,7 +33,7 @@ All settings are environment variables. Only OpenAI is needed for real videos.
 | Variable | What it does |
 | --- | --- |
 | `OPENAI_API_KEY` | Writes the script, and reads it out |
-| `MAPILLARY_API_TOKEN` | Pictures from [Mapillary](https://www.mapillary.com/dashboard/developers), free. Without it only Panoramax is searched, which needs no key but mainly covers France |
+| `MAPILLARY_API_TOKEN` | Pictures from [Mapillary](https://www.mapillary.com/dashboard/developers), free. Without it only Panoramax is searched, which needs no key but mainly covers France and its neighbours |
 | `ELEVENLABS_API_KEY` | Uses ElevenLabs for the voice, which sounds livelier and times the captions exactly |
 | `FLASK_USER`, `FLASK_PASSWORD` | Password for the garage. Without them nobody can get in |
 | `GOOGLE_OAUTH_KEY`, `GOOGLE_OAUTH_SECRET` | Google sign-in, for the leaderboard. The callback is `/login/authorized` |
@@ -51,7 +54,8 @@ Open `/admin` to make a short, follow its progress and watch the result. The pag
 - the short, the same without music for adding a trending sound in the app, and a cover picture
 - title, text, hashtags and credits, with a button to copy them
 - the script, with the sentence from Wikipedia that proves each clue. Change a line, and only that line is recorded again
-- all pictures. Click the ones that spoil the drive, such as a lorry or a tunnel wall, to make the videos without them
+- all pictures. Click the ones that spoil the drive, or the name of a whole scene, to make the videos without them. Look
+  out for real road signs that give the city away: nothing checks for those
 
 <img src="misc/garage.jpg" alt="The garage, with the short, the text of the post, the script and all pictures of a drive">
 
@@ -85,7 +89,9 @@ The addresses of the first version (`/clear_quiz`, `/new_quiz_random`, `/new_fra
 ## How a video is made
 
 1. **Road.** Roads into the city are tried from all directions until one has pictures for six scenes, from the outskirts to
-   the landmark. A scene is a stretch that one car photographed every few metres on the same day. Searching is free.
+   the landmark. A scene is a stretch that one car photographed every few metres on the same day. A few small pictures of
+   each are judged first: scenes that are burnt out, blurred by a dirty lens, hidden behind the car's own roof or simply
+   dull are swapped for better ones. The last scene is one in which the landmark can really be seen. Searching is free.
 2. **Script.** The model gets the Wikipedia article about the city and writes a hook, three clues, a last surprising fact and
    the text of the post, plus five clues for the game. It has to prove every fact with a sentence from the article, and
    somebody who does not know the answer has to get there with the clues. What stays doubtful is shown in the garage.

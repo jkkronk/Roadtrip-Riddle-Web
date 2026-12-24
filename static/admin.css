@@ -62,6 +62,7 @@
 .contact label:has(:checked)::after { content: "Remove"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--white); font-weight: 900; font-size: 1.15rem; box-shadow: inset 0 0 0 5px var(--red); border-radius: 8px; }
 .contact + h3 { margin-top: 18px; }
 #contact h3 { font-weight: 900; font-size: 1.1rem; margin-bottom: 8px; }
+.scene { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 #contact h3 small { font-weight: 600; font-size: 1rem; }
 
 /* The short, with everything needed for posting it */

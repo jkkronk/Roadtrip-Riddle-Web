@@ -91,13 +91,13 @@
       <div class="contact-head">
         <h2>{{ quiz.shots | length }} pictures</h2>
         {% if quiz.has_pictures and has_frames %}
-        <p>Click the ones that spoil the drive, such as a lorry or a tunnel wall.</p>
+        <p>Click the ones that spoil the drive, such as a lorry, or a road sign that gives the city away. Click a scene's name for all of it.</p>
         <button class="btn btn--small" disabled>Remove and make the videos again</button>
         {% endif %}
       </div>
       {% if quiz.has_pictures and has_frames %}
       {% for shots in quiz.shots | groupby("scene", default=0) %}
-      <h3>Scene {{ loop.index }}{% if shots.list[0].author %} <small>by {{ shots.list[0].author }}</small>{% endif %}</h3>
+      <h3><button type="button" class="scene" data-scene>Scene {{ loop.index }}</button>{% if shots.list[0].author %} <small>by {{ shots.list[0].author }}</small>{% endif %}</h3>
       <div class="contact">
         {% for shot in shots.list %}
         <label><input type="checkbox" name="file" value="{{ shot.file }}"><img src="{{ url_for('admin.media', quiz_id=quiz.id, name='frames/' ~ shot.file) }}" alt="Scene {{ shots.grouper + 1 }}, picture {{ loop.index }}" loading="lazy"></label>

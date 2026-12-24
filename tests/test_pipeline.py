@@ -4,6 +4,7 @@ import multiprocessing
 import cv2
 import numpy as np
 import pytest
+import requests
 from conftest import make_quiz
 
 from quiz import jobs, pipeline, short
@@ -28,7 +29,7 @@ class Country(DemoRoad):
         self.routes.append(DemoRoad.find_route(start, end))
         return self.routes[-1]
 
-    def plan(self, route, landmark=None):
+    def plan(self, route, landmark=None, height=0.0):
         share = self.shares[len(self.routes) - 1]
         return (super().plan(route)[0], share) if share else ([], 0.0)
 
@@ -64,6 +65,23 @@ def test_a_road_that_circles_a_bay_is_skipped():
     class Bay(DemoRoad):
         find_route = staticmethod(lambda start, end: Route([start, (start[0] + 1, start[1]), end]))
     assert find_drive(find("Dublin"), Bay()) is None
+
+
+def test_the_route_planner_may_fail_now_and_then():
+    class Shaky(Country):
+        def find_route(self, start, end):
+            super().find_route(start, end)
+            if len(self.routes) < 3:
+                raise requests.ConnectionError("no")
+            return self.routes[-1]
+    country = Shaky(1.0, 1.0, 1.0)
+    assert find_drive(find("Dublin"), country)[0] is country.routes[2]
+
+    class Down(DemoRoad):
+        def find_route(self, start, end):
+            raise requests.ConnectionError("no")
+    with pytest.raises(BuildError, match="route planner did not answer"):
+        find_drive(find("Dublin"), Down())
 
 
 def _hold(root, ready, leave):

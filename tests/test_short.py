@@ -129,6 +129,17 @@ def test_the_answer_only_shows_at_the_reveal(quiz, takes):
     assert shown
 
 
+def test_the_town_sign_makes_room_for_the_view(quiz, takes):
+    plan = Timeline.plan(takes)
+    edit = Edit(StillDrive(), quiz, takes, plan)
+    edit.confetti.pieces = []
+
+    def yellow(now):
+        return (np.abs(edit.frame(now)[252:700].astype(int) - (0, 205, 255)) < 12).all(axis=2).mean()
+    assert yellow(plan.reveal + 1) > 0.5
+    assert 0.05 < yellow(plan.reveal + short.TOWN_SIGN + 0.5) < 0.25
+
+
 def test_long_names_and_texts_fit_on_their_signs(store):
     quiz = make_quiz(store, "Rio de Janeiro")
     for text in ("Rio de Janeiro", "Santiago de Compostela", "Llanfairpwllgwyngyll", quiz.destination.name * 3):
@@ -136,6 +147,7 @@ def test_long_names_and_texts_fit_on_their_signs(store):
         ink = sticker.alpha[..., 0] * (sticker.colour.sum(axis=2) < 90)
         columns = np.nonzero(ink[30:-30].any(axis=0))[0]
         assert columns.min() >= 11 and columns.max() <= short.SIGN[2] - 11
+        assert short.small_sign(f"{text}, Brazil", (255, 205, 0), (20, 20, 20)).alpha.shape[1] <= short.SIGN[2]
 
 
 def test_the_post_credits_everybody(quiz):

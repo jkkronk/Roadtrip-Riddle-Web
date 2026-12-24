@@ -31,6 +31,7 @@ FPS = 30
 SIGN = 54, 252, 972  # left, top and width of the signs
 CAPTIONS = 500, 1240, 800  # middle, middle and largest width
 CREDIT = 60, 1500
+TOWN_SIGN = 3 * BEAT  # how long the answer is shown in large letters
 
 RULES = ("Three clues. The sooner you know, the more points.", "You get three clues. The first one's worth the most.",
          "Three clues, and the points are running out.")
@@ -148,6 +149,16 @@ def text_sign(text, colour, ink, below="", largest=132, height=430):
         y += step
     if below:
         draw.text((width / 2, height - 82), below, font=fit(below, width - 120, 60, 50, weight=700)[0], fill=ink, anchor="mm")
+    return Sticker(image, (left, top))
+
+
+def small_sign(text, colour, ink):
+    """One line of text, for when there is something to see behind the sign."""
+    left, top, width = SIGN
+    face = fit(text, width - 110, 100, 84)[0]
+    height, width = 132, min(width, int(face.getlength(text)) + 110)
+    image, draw = panel(width, height, colour, ink, radius=34)
+    draw.text((width / 2, height / 2 + 3), text, font=face, fill=ink, anchor="mm")
     return Sticker(image, (left, top))
 
 
@@ -359,6 +370,7 @@ class Edit:
         self.sign, self.last = ClueSign(tags), ClueSign(tags, "Last chance!")
         country = place.country if place.country != place.name else ""
         self.town = text_sign(place.name, YELLOW, BLACK, country, largest=230)
+        self.name = small_sign(place.label, YELLOW, BLACK)
         self.numbers = [round_sign(str(n), 190) for n in (3, 2, 1)]
         self.scores = [round_sign(str(n), 92, ring=BLACK, fill=YELLOW, centre=(170 + 222 * i, 930))
                        for i, n in enumerate((3, 2, 1, 0))]
@@ -400,8 +412,13 @@ class Edit:
         else:
             age = now - time.reveal
             self.confetti.put_on(frame, age)
-            size = pop(age, 0.34)
-            self.town.put_on(frame, scale=(size, size) if size != 1 else (1.0, 1.0))
+            if age < TOWN_SIGN:
+                size, height = pop(age, 0.34), 1 - smoothstep((age - TOWN_SIGN + 0.12) / 0.12)
+                self.town.put_on(frame, scale=(size, size * height) if size * height != 1 else (1.0, 1.0))
+            else:
+                # The view of the city is the reward, so the sign gets out of the way.
+                grow = pop(age - TOWN_SIGN, 0.2)
+                self.name.put_on(frame, scale=(1.0, max(0.05, grow)) if grow != 1 else (1.0, 1.0))
             asked = now - time.starts["question"]
             for n, score in enumerate(self.scores):
                 size = pop(asked - n * 0.09)

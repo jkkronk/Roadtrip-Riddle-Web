@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -83,6 +85,21 @@ def test_one_picture_is_enough_for_a_scene(road):
     shots, folder = road
     drive = Drive(shots[:1], folder, [(0, 3)])
     assert np.abs(small(drive, 0) - small(drive, 2.9)).mean() > 0.5
+
+
+def test_the_camera_turns_towards_what_there_is_to_see(road):
+    shots, folder = road
+
+    def view(aim):
+        drive = Drive([replace(shot, aim=aim) for shot in shots[:4]], folder, [(0, 2)])
+        return cv2.cvtColor(drive.frame(0, (270, 480), share=0), cv2.COLOR_BGR2GRAY), drive
+    (ahead, drive), (right, _) = view(0), view(8)
+    patch = ahead[140:260, 120:200]
+    found = cv2.minMaxLoc(cv2.matchTemplate(right, patch, cv2.TM_CCOEFF_NORMED))[3]
+    focal = 240 / drive._half_height(drive.scenes[0], (270, 480))
+    assert found[0] - 120 == pytest.approx(-focal * np.tan(np.radians(8)), abs=6) and abs(found[1] - 140) < 5
+    # But not beyond the edge of the pictures.
+    assert 8 < view(80)[1].scenes[0].look[0, 0] < shots[0].fov / 2 - 10
 
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1280, 720), (300, 300)])

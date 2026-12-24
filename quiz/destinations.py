@@ -30,6 +30,7 @@ class Destination:
     country: str = ""
     landmark: str = ""
     aliases: list = field(default_factory=list, hash=False)
+    height: float = 0.0  # metres, for landmarks so tall that you have to step back to see them
 
     @property
     def point(self):
