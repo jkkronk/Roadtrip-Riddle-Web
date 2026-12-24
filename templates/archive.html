@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}Past drives · Roadtrip Riddle{% endblock %}
+{% block colour %}#ffffff{% endblock %}
+{% block body %}
+<main class="sign sign--white sign--first">
+  {{ parts.top("archive") }}
+  <div class="inner">
+    <h1 class="shout">Past drives</h1>
+    <p class="lead" style="margin-top: 20px">Missed a day? The road is still there. These are for fun and do not count for the leaderboard.</p>
+    {% if quizzes %}
+    <ul class="drives">
+      {% for quiz in quizzes %}
+      {% set done = quiz.id in scores %}
+      <li><a href="{{ url_for('score' if done else 'play', quiz_id=quiz.id) }}"{% if done %} class="done"{% endif %}>
+        <span><time datetime="{{ quiz.date.isoformat() }}">{{ "Today" if loop.first else quiz.date.strftime("%-d %B") }}</time>
+          <strong>{{ quiz.destination.name if done else "Where to?" }}</strong></span>
+        {% if not done and quiz.has("halftone.png") %}<img src="{{ media(quiz, 'halftone.png') }}" alt="" loading="lazy">{% endif %}
+        <em>{{ scores[quiz.id] ~ (" point" if scores[quiz.id] == 1 else " points") if done else "Drive" }}</em>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="lead" style="margin-top: 30px">Nothing here yet. Every daily drive is added once it has been on the road.</p>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

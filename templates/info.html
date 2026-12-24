@@ -1,99 +1,48 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Explanations</title>
-    <style>
-       body {
-            font-family: 'Arial', sans-serif;
-            background-color: #f4f4f4;
-            margin: 0;
-            padding: 0; /* Adjusted to 0 to allow flexbox centering to work correctly */
-            height: 100vh; /* Make body full viewport height */
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            text-align: center;
-       }
-       .score-container {
-            background-color: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
-            max-width: 600px;
-            width: auto;
-       }
-       .headline {
-            font-size: 1em;
-            color: #0056b3;
-            margin-bottom: 5px;
-            font-weight: bold;
-       }
-       .privacy p {
-            text-align: center;
-            max-width: 400px;
-            margin: 0 auto;
-       }
-       /* Media query for mobile devices */
-       @media only screen and (max-width: 600px) {
-            .privacy p {
-                margin-left: 0;
-                margin-right: 0;
-            }
-        }
-       button, .button-style {
-            background-color: #007bff;
-            color: white;
-            padding: 10px 15px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 1em;
-            font-family: 'Arial', sans-serif;
-            display: inline-block;
-            text-decoration: none;
-            margin: 10px 0;
-       }
-       button:hover, .button-style:hover {
-            background-color: #0056b3;
-       }
-       .logo {
-            max-width: 200px;
-            height: auto; /* maintain aspect ratio */
-            display: block; /* makes the image a block element */
-            margin: 0 auto; /* center the logo in the container */
-       }
-    </style>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.1/css/all.min.css">
-</head>
-<body>
-    <div class="score-container">
-        <img src="/static/logo.png" alt="Logo" class="logo">
-        <h2>Your Daily City Guessing Adventure!</h2>
-        <p>Embark on a thrilling journey with <strong>Roadtrip Riddle</strong>, where every day brings a new city to
-            discover! Immerse yourself in our videos, featuring a captivating car ride through winding roads that lead
-            to a mystery city. As you travel, listen closely to our charming host, who will guide you with five
-            intriguing clues about the city's identity.</p>
-        <p><strong>Ready to hit the road? Your first destination awaits...</strong></p>
-
-        <p>This game is open source, and you can find source code here: https://roadtrip-riddle.onrender.com </p>
-
-        <p class="headline">📨 Contact me 📨</p>
-        <p> jonatan.kronander@gmail.com </p>
-        <p class="headline">Privacy statement: </p>
-        <div class="privacy">
-        <p>When you sign up for or use Roadtrip Riddle, you give us certain information
-        voluntarily. This includes your name, email address, and any other information
-        you give us. If you link your Facebook or Google account or accounts from other
-        third party services to Roadtrip Riddle. The information we get from those
-        services depends on your settings and their privacy policies, so please check
-        what those are. Additionally, usage of this app will use cookies to store your
-        daily session information. Contact us if you want to delete your data.</p>
-        </div>
-        <a href="/" class="button-style">
-            <i class="fas fa-home"></i> <!-- Home icon -->
-        </a>
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}About · Roadtrip Riddle{% endblock %}
+{% block colour %}#5f3418{% endblock %}
+{% block body %}
+<main class="sign sign--brown sign--first">
+  {{ parts.top("info") }}
+  <div class="inner">
+    <h1 class="shout">Worth a stop</h1>
+    <div class="about">
+      <div>
+        <section>
+          <h2>How to play</h2>
+          <ol class="steps">
+            <li><b>1</b><p>Every morning at five, Brussels time, a car sets off for one of {{ cities }} cities.</p></li>
+            <li><b>2</b><p>On the way the host reads five clues, from nearly impossible to nearly obvious.</p></li>
+            <li><b>3</b><p>Type the city as soon as you know it. Your score is the share of the drive that was left, so 100 is the ceiling and every second counts.</p></li>
+            <li><b>4</b><p>A wrong guess costs {{ wrong_turn }} points and tells you how close you are: cold, warm (within 3,000 km) or hot (within 800 km).</p></li>
+          </ol>
+        </section>
+        <section class="prose">
+          <h2>Where the pictures come from</h2>
+          <p>From volunteers, cities and mapping agencies who share their street pictures on
+            <a href="https://www.mapillary.com">Mapillary</a> and <a href="https://panoramax.fr">Panoramax</a>. Every drive
+            names who took them. The roads are those of
+            <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> and its contributors.</p>
+        </section>
+        <section class="prose">
+          <h2>Who made this</h2>
+          <p>Roadtrip Riddle is open source. The code is on
+            <a href="https://github.com/jkkronk/Roadtrip-Riddle-Web">GitHub</a>. Questions, ideas and complaints are welcome at
+            <a href="mailto:jonatan.kronander@gmail.com">jonatan.kronander@gmail.com</a>.</p>
+        </section>
+      </div>
+      <section class="prose" id="privacy">
+        <h2>Privacy</h2>
+        <p>You can play without an account. One cookie keeps the drives you have taken and your scores in your own
+          browser. It is needed for the game to work and is not used to follow you around.</p>
+        <p>If you put a score on the leaderboard, you sign in with Google. We store the id of your Google account, the
+          username you choose and your scores. We do not ask Google for your name or email address. Your username and
+          scores are public.</p>
+        <p>You can delete your username and all your scores at any time from the
+          <a href="{{ url_for('high_scores') }}">leaderboard</a>, or by writing to us.</p>
+      </section>
     </div>
-</body>
-</html>
+  </div>
+</main>
+{% endblock %}

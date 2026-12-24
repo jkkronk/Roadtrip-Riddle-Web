@@ -1,0 +1,83 @@
+{% extends "admin/base.html" %}
+{% import "admin/_parts.html" as parts with context %}
+{% macro line(quiz, state) %}
+<li>
+  <a href="{{ url_for('admin.quiz', quiz_id=quiz.id) }}">
+    {% if quiz.has("cover.jpg") %}<img class="tall" src="{{ url_for('admin.media', quiz_id=quiz.id, name='cover.jpg') }}" alt="" loading="lazy">{% elif quiz.has("poster.jpg") %}<img src="{{ url_for('admin.media', quiz_id=quiz.id, name='poster.jpg') }}" alt="" loading="lazy">{% else %}<span class="noimg"></span>{% endif %}
+    <span><strong>{{ quiz.destination.label }}</strong>
+      {% if quiz.short %}<em>{{ quiz.short.hook }}</em>{% endif %}
+      <small>{{ state }}{% if quiz.short.seconds %}, {{ quiz.short.seconds | round | int }} s{% endif %}{% if quiz.short.doubts %}, facts to check{% endif %}</small></span>
+  </a>
+</li>
+{% endmacro %}
+{% block body %}
+<main class="shop-main">
+  {{ parts.head("Garage") }}
+  {{ parts.job_panel(job) }}
+  <div class="shop-cols">
+    <section class="panel panel--yellow">
+      <h1 class="title">Make a short</h1>
+      <form class="build" action="{{ url_for('admin.build') }}" method="post">
+        <div class="field">
+          <label for="city">City</label>
+          <input class="input" id="city" name="city" list="cities" placeholder="Random" maxlength="80">
+          <datalist id="cities">{% for city in cities %}<option value="{{ city }}">{% endfor %}</datalist>
+        </div>
+        <div class="field">
+          <label for="only">Make</label>
+          <select class="input" id="only" name="only">
+            <option value="">A short and the game on the site</option>
+            <option value="short">Only a short, for TikTok, Reels and Shorts</option>
+            <option value="game">Only the game on the site</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="source">Pictures from</label>
+          <select class="input" id="source" name="source">
+            <option value="auto">All open sources</option>
+            <option value="panoramax">Panoramax only</option>
+            <option value="mapillary">Mapillary only</option>
+            <option value="demo">Drawn demo road</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="publish">When it is done</label>
+          <select class="input" id="publish" name="publish">
+            <option value="next">Plan it for {{ slot.astimezone().strftime("%a %-d %b") }}</option>
+            <option value="draft">Keep it as a draft</option>
+            <option value="now">Put it live right away</option>
+          </select>
+        </div>
+        <button class="btn">Build</button>
+      </form>
+      <ul class="services" aria-label="Services">
+        {% for name, on in services %}<li class="{{ 'on' if on }}">{{ name }}{{ "" if on else ": no key" }}</li>{% endfor %}
+      </ul>
+    </section>
+    <div>
+      <section class="panel">
+        <h2>Live today</h2>
+        {% if today %}<ul class="quizzes">{{ line(today, "since " ~ today.date.strftime("%-d %B")) }}</ul>
+        {% else %}<p>Nothing is live. Players see a closed road.</p>{% endif %}
+      </section>
+      <section class="panel">
+        <h2>Planned</h2>
+        {% if planned %}<ul class="quizzes">{% for quiz in planned %}{{ line(quiz, quiz.date.strftime("%A %-d %B")) }}{% endfor %}</ul>
+        {% else %}<p>Nothing planned. Without a new drive, today's stays up.</p>{% endif %}
+      </section>
+      {% if drafts %}
+      <section class="panel">
+        <h2>Drafts</h2>
+        <ul class="quizzes">{% for quiz in drafts %}{{ line(quiz, "ready to publish" if quiz.ready else "short only" if quiz.has("short.mp4") else "unfinished") }}{% endfor %}</ul>
+      </section>
+      {% endif %}
+      {% if past %}
+      <section class="panel">
+        <h2>Past drives</h2>
+        <ul class="quizzes">{% for quiz in past %}{{ line(quiz, quiz.date.strftime("%-d %B %Y")) }}{% endfor %}</ul>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+</main>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · Roadtrip Riddle{% endblock %}
+{% block colour %}#ff7a00{% endblock %}
+{% block body %}
+<main class="sign sign--orange sign--first">
+  {{ parts.top() }}
+  <div class="inner middle-of-sign">
+    <h1 class="shout">{{ title }}</h1>
+    <div class="stripes"></div>
+    <p class="lead">{{ text }}</p>
+    <a class="btn" href="{{ url_for('home') }}">Back to the main road</a>
+  </div>
+</main>
+{% endblock %}

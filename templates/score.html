@@ -1,225 +1,86 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Score</title>
-    <style>
-        body {
-            font-family: 'Arial', sans-serif;
-            background-color: #f4f4f4;
-            margin: 0;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            flex-direction: column; /* If you want vertical stacking */
-        }
-        .headline {
-            font-size: 2em;
-            color: #0056b3;
-            margin-bottom: 20px;
-            font-weight: bold;
-        }
-        .text {
-            font-size: 1em;
-            color: #0056b3;
-            font-weight: bold;
-        }
-        .score-container {
-            background-color: white;
-            padding: 20px;
-            border-radius: 8px;
-            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
-            text-align: center;
-            max-width: 1000px;
-        }
-        .score {
-            font-size: 2em;
-            color: #28a745;
-            margin: 20px 0;
-        }
-        button {
-            background-color: #007bff;
-            color: white;
-            padding: 10px 15px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            width: 100%;
-            font-weight: bold;
-        }
-        button:hover {
-            background-color: #0056b3;
-        }
-        table {
-            width: 100%;
-            max-width: 600px; /* Limit the maximum width of the table */
-            margin-left: auto;
-            margin-right: auto;
-            border-collapse: collapse;
-            margin-bottom: 10px;
-        }
-        th, td {
-            border: 1px solid #ddd;
-            padding: 8px;
-            text-align: center; /* Center text in table cells */
-        }
-        th {
-            background-color: #0056b3;
-            color: white;
-        }
-        tr:nth-child(even) {
-            background-color: #f2f2f2;
-        }
-        .social-share a {
-            margin-top: 10px;
-            display: inline-block;
-            margin-right: 10px; /* Adjust right margin for spacing */
-            width: auto; /* Adjust width */
-        }
-        .share-button-style {
-            width: auto;
-            background-color: #007bff;
-            color: white;
-            padding: 10px 10px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 1em;
-            font-family: 'Arial', sans-serif;
-            display: inline-block; /* To ensure link behaves like a button */
-            text-decoration: none; /* Remove underline from link */
-            margin: 10px 0; /* Consistent margin */
-            font-weight: bold;
-        }
-        .share-button-style:hover {
-            background-color: #0056b3;
-        }
-        .button-style {
-            width: 100%;
-            background-color: #007bff;
-            color: white;
-            padding: 10px 0px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 1em;
-            font-family: 'Arial', sans-serif;
-            display: inline-block; /* To ensure link behaves like a button */
-            text-decoration: none; /* Remove underline from link */
-            margin: 10px 0; /* Consistent margin */
-            font-weight: bold;
-        }
-        .button-style:hover {
-            background-color: #0056b3;
-        }
-    </style>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.1/css/all.min.css">
-</head>
-<body>
-    <div class="score-container">
-        <p class="headline">We are going to... </p>
-        <div class="score">🏁 {{ correct_answer }} 🏁</div>
-
-        <p class="headline">Your Score</p>
-        <div class="score">{{ score }}</div>
-
-        <!-- Social Share Buttons -->
-        <div class="social-share">
-            <!-- Twitter -->
-            <a id="twitterShare" class="share-button-style">
-                <i class="fab fa-twitter"></i>
-            </a>
-            <!-- WhatsApp -->
-            <a id="whatsappShare" class="share-button-style">
-                <i class="fab fa-whatsapp"></i>
-            </a>
-            <!-- Clipboard -->
-            <button id="shareButton" class="share-button-style">
-                <i class="fas fa-clipboard"></i>
-            </button>
-        </div>
-
-
-        <!-- Daily High Scores Section -->
-        <div class="daily-high-scores">
-            <p class="text">🏆 High Score Today 🏆</p>
-            <table>
-                <tr>
-                    <th>User</th>
-                    <th>Score</th>
-                </tr>
-                {% for high_score in daily_high_scores %}
-                {% if high_score.daily_score is not none and high_score.daily_score >= 0 %}
-                <tr>
-                    <td>{{ high_score.user_name }}</td>
-                    <td>{{ high_score.daily_score }}</td>
-                </tr>
-                {% endif %}
-                {% endfor %}
-            </table>
-        </div>
-
-        <!-- Submit Score Button -->
-        <a href="{{ url_for('login', score=score) }}" class="button-style">Submit My Score</a>
-
-
-        <!-- Link to Explanations Page -->
-        <div>
-            <a href="/explanations" class="button-style">Clue Explanations</a>
-        </div>
-
-        <!-- Link to Home -->
-        <a href="/" class="button-style">
-            <i class="fas fa-home"></i>
-        </a>
-    </div>
-    {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-            {% for category, message in messages %}
-                <div class="alert alert-{{ category }}">{{ message }}</div>
-            {% endfor %}
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ quiz.destination.name }} · Roadtrip Riddle{% endblock %}
+{% block colour %}#006847{% endblock %}
+{% set longest = quiz.destination.name.split() | map("length") | max %}
+{% block body %}
+<main>
+  <section class="sign sign--green sign--first">
+    {{ parts.top() }}
+    <div class="inner arrival">
+      <div>
+        <p class="lead">{{ "You called it. We have arrived in" if round.score else "The car got there first. We have arrived in" }}</p>
+        <h1 class="city" style="--fit: {{ [15, 92 / longest] | min | round(2) }}">{{ quiz.destination.name }}</h1>
+        {% if quiz.destination.country != quiz.destination.name or quiz.destination.landmark %}
+        <p class="lead">
+          {%- if quiz.destination.country and quiz.destination.country != quiz.destination.name %}{{ quiz.destination.country }}. {% endif %}
+          {%- if quiz.destination.landmark and quiz.route %}Parked by {{ quiz.destination.landmark }}.{% endif -%}
+        </p>
         {% endif %}
-    {% endwith %}
+        <p class="points">
+          <strong>{{ round.score }}</strong>
+          <span>{{ "point" if round.score == 1 else "points" }}<br>
+            {{- "no wrong turns" if not round.wrong else "1 wrong turn" if round.wrong == 1 else round.wrong ~ " wrong turns" }}</span>
+        </p>
+        <div class="row">
+          {% if submitted %}
+          <a class="btn" href="{{ url_for('high_scores') }}">You are on the board</a>
+          {% elif round.ranked and login_enabled %}
+          <a class="btn" href="{{ url_for('submit_score' if signed_in else 'login', quiz=quiz.id) }}">Put it on the board</a>
+          {% endif %}
+          <button class="btn btn--line" id="share" type="button" data-score="{{ round.score }}" data-wrong="{{ round.wrong }}"
+                  data-day="{{ quiz.date.strftime('%-d %B') }}" data-url="{{ url_for('home', _external=True) }}">Share</button>
+          <span class="small" id="shared" role="status"></span>
+        </div>
+        {% if round.ranked %}
+        <dl class="stats">
+          <div><dt>{{ "drive" if record.drives == 1 else "drives" }}</dt><dd>{{ record.drives }}</dd></div>
+          <div><dt>solved</dt><dd>{{ record.solved }}</dd></div>
+          <div><dt>in a row</dt><dd>{{ record.streak }}</dd></div>
+          <div><dt>best score</dt><dd>{{ record.best }}</dd></div>
+        </dl>
+        {% endif %}
+      </div>
+      {% if sketch %}
+      <figure class="map">
+      <svg class="sketch" viewBox="0 0 {{ sketch.size }} {{ sketch.size }}" role="img" aria-label="Map of the {{ (quiz.distance_m / 1000) | round(1) }} kilometres we drove into {{ quiz.destination.name }}">
+        <path class="way" d="{{ sketch.path }}"/>
+        <path class="middle" d="{{ sketch.path }}"/>
+        <path class="cover" pathLength="1" d="{{ sketch.path }}"/>
+        <circle cx="{{ sketch.start[0] }}" cy="{{ sketch.start[1] }}" r="11" fill="#fff"/>
+        <g transform="translate({{ sketch.end[0] }} {{ sketch.end[1] }}) rotate(45)">
+          <rect x="-13" y="-13" width="26" height="26" rx="4" fill="#ffcd00" stroke="#141414" stroke-width="3"/>
+        </g>
+      </svg>
+      <figcaption>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors</figcaption>
+      </figure>
+      {% endif %}
+    </div>
+  </section>
 
-    <script>
-        document.getElementById("shareButton").addEventListener("click", function() {
-            var score = "{{ score }}";
-            var carCount = Math.round(score / 10); // Calculate number of 🚘 symbols
-            var dashCount = 10 - carCount; // Calculate number of ➖ symbols
-            var shareMessage = "🚘".repeat(carCount) + "➖".repeat(dashCount) + "\n" + score + " Points! Try to beat me!\nhttp://roadtrip-riddle.onrender.com";
+  <section class="sign sign--white" id="clues">
+    <div class="inner">
+      <h2 class="title">What the host was on about</h2>
+      <ol class="explained">
+        {% for clue in quiz.clues %}
+        <li><b aria-hidden="true">{{ loop.index }}</b><div><strong>{{ clue.text }}</strong><p>{{ clue.explanation }}</p></div></li>
+        {% endfor %}
+      </ol>
+    </div>
+  </section>
 
-            navigator.clipboard.writeText(shareMessage)
-            .then(() => {
-                alert(shareMessage + "\n\nShare message copied to clipboard!");
-            })
-            .catch(err => {
-                console.error('Error in copying text: ', err);
-            });
-        });
-
-        document.getElementById("whatsappShare").addEventListener("click", function() {
-            var score = "{{ score }}";
-            var carCount = Math.round(score / 10); // Calculate number of 🚘 symbols
-            var dashCount = 10 - carCount; // Calculate number of ➖ symbols
-            var shareMessage = "🚘".repeat(carCount) + "➖".repeat(dashCount) + "\n"
-                       + score + " Points! try to beat me!\n"
-                       + "http://roadtrip-riddle.onrender.com";
-                var whatsappUrl = "https://api.whatsapp.com/send/?text=" + encodeURIComponent(shareMessage);
-            window.open(whatsappUrl, '_blank'); // Open the link in a new tab/window
-        });
-
-        document.addEventListener("DOMContentLoaded", function() {
-            var score = "{{ score }}";
-            var carCount = Math.round(score / 10); // Calculate number of 🚘 symbols
-            var dashCount = 10 - carCount; // Calculate number of ➖ symbols
-            var shareMessage = "🚘".repeat(carCount) + "➖".repeat(dashCount) + "%0A" + score + " Points! Try to beat me!%0Ahttp://roadtrip-riddle.onrender.com";
-            var twitterShareUrl = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(shareMessage);
-
-            document.getElementById("twitterShare").setAttribute("href", twitterShareUrl);
-            document.getElementById("twitterShare").setAttribute("target", "_blank"); // Ensure it opens in a new tab
-        });
-    </script>
-</body>
-</html>
+  <section class="sign sign--blue">
+    <div class="inner boards">
+      {{ parts.board("Today" if today else "That day", board, "Nobody is on the board yet. The first spot is free.") }}
+      <div class="middle-of-sign">
+        {% if today %}
+        <p class="title">Next city in<br>{{ parts.countdown(next_at) }}</p>
+        {% else %}
+        <p class="title">One more for the road?</p>
+        {% endif %}
+        <a class="btn" href="{{ url_for('archive') }}">Drive an old route</a>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}

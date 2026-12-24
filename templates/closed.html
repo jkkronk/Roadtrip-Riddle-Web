@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}Road closed · Roadtrip Riddle{% endblock %}
+{% block colour %}#ff7a00{% endblock %}
+{% block body %}
+<main class="sign sign--orange sign--first">
+  {{ parts.top() }}
+  <div class="inner middle-of-sign">
+    <h1 class="shout">Road closed</h1>
+    <div class="stripes"></div>
+    <p class="lead">Today's route is still being paved. Look again in {{ parts.countdown(next_at) }}, or a little earlier if you are the impatient type.</p>
+  </div>
+</main>
+{% endblock %}

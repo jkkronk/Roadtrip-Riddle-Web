@@ -1,0 +1,62 @@
+[
+ {"city": "Lisbon", "short": {
+  "hook": "This capital is centuries older than Rome.",
+  "clues": [
+   {"text": "In 1755, it lost most of its buildings to an earthquake, a tsunami and a fire.", "tag": "1755 quake"},
+   {"text": "A little yellow tram squeezes up its hills. Number twenty-eight.", "tag": "Tram 28"},
+   {"text": "Custard tarts, sad songs, and a red bridge that belongs in San Francisco.", "tag": "Custard tarts"}],
+  "payoff": "Its oldest bookshop opened in 1732, and it still sells books.",
+  "title": "This capital is older than Rome. Can you name it?",
+  "caption": "Three clues, one city. I got it from the tram. How many did you need?",
+  "hashtags": ["geography", "guessthecity", "travelquiz", "roadtrip"]}},
+ {"city": "Dublin", "short": {
+  "hook": "This city's name means black pool.",
+  "clues": [
+   {"text": "MGM's very first lion was born at the zoo here.", "tag": "MGM's lion"},
+   {"text": "In 1759, a brewer signed a lease here. For nine thousand years.", "tag": "9,000 year lease"},
+   {"text": "Order a pint of the black stuff in Temple Bar.", "tag": "The black stuff"}],
+  "payoff": "The man who invented Dracula was born here, too.",
+  "title": "A 9,000 year lease?! Name this city",
+  "caption": "Lion, lease, pint. Which clue gave it away for you?",
+  "hashtags": ["geography", "guessthecity", "travelquiz", "trivia"]}},
+ {"city": "Istanbul", "short": {
+  "hook": "This city has been famous under three different names.",
+  "clues": [
+   {"text": "Under its streets, Medusa's head is holding up a column. Upside down.", "tag": "Medusa's head"},
+   {"text": "You can get lost between the four thousand shops of its covered market.", "tag": "4,000 shops"},
+   {"text": "Take a bridge to work here, and you arrive on another continent.", "tag": "2 continents"}],
+  "payoff": "And the Orient Express used to end right here.",
+  "title": "One city, three names. Do you know it?",
+  "caption": "The Medusa clue is worth three points. Be honest, did you get it?",
+  "hashtags": ["geography", "guessthecity", "history", "travelquiz"]}},
+ {"city": "Sydney", "short": {
+  "hook": "Everyone thinks this city is the capital. It isn't.",
+  "clues": [
+   {"text": "Its most famous building was finished ten years late.", "tag": "10 years late"},
+   {"text": "The locals call their big bridge the Coathanger.", "tag": "The Coathanger"},
+   {"text": "Surf at Bondi, then take the ferry past those white sails.", "tag": "White sails"}],
+  "payoff": "Those sails are covered in more than a million tiles.",
+  "title": "Not the capital. Which city is it?",
+  "caption": "Everybody gets the third one. Who got it from the first?",
+  "hashtags": ["geography", "guessthecity", "travelquiz", "roadtrip"]}},
+ {"city": "Rio de Janeiro", "short": {
+  "hook": "A European empire was once ruled from this city.",
+  "clues": [
+   {"text": "In 1808, a queen moved in with her whole court, running from Napoleon.", "tag": "Royal hideout"},
+   {"text": "One artist covered the steps here with tiles from sixty countries.", "tag": "Tiled steps"},
+   {"text": "Samba, Sugarloaf, and a giant with open arms.", "tag": "Open arms"}],
+  "payoff": "And that giant on the hill gets hit by lightning. A lot.",
+  "title": "An empire was ruled from here. Guess the city",
+  "caption": "Three points if you know your Napoleon. How did you do?",
+  "hashtags": ["geography", "guessthecity", "history", "travelquiz"]}},
+ {"city": "Reykjavik", "short": {
+  "hook": "In this city, the pavements are heated.",
+  "clues": [
+   {"text": "Even the phone book here was sorted by first name.", "tag": "First names"},
+   {"text": "Reagan and Gorbachev met here in 1986, in a small white house.", "tag": "1986 summit"},
+   {"text": "No country has a capital further north.", "tag": "Furthest north"}],
+  "payoff": "The heat comes from hot springs, and so does the shower water.",
+  "title": "The pavements are heated. Where is this?",
+  "caption": "Which clue did it for you, the phone book or the summit?",
+  "hashtags": ["geography", "guessthecity", "travelquiz", "trivia"]}}
+]

@@ -1,441 +1,407 @@
+"""Roadtrip Riddle: a daily game in which you guess the city before the car gets there."""
+import hashlib
+import logging
 import os
-from flask import Flask, request, render_template, redirect, url_for, session, send_file, make_response
-from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import func
-from flask_oauthlib.client import OAuth
-from flask_httpauth import HTTPBasicAuth
-from datetime import datetime, timedelta, time
-import time
-import platform
+import secrets
+from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
 
-from utils import get_answer, calculate_score, get_expiration_time, is_valid_username, get_explanations, \
-    remove_files_and_folders
-from quiz import quiz_creator, street_view_collector, video_creator
+from authlib.integrations.base_client import OAuthError
+from authlib.integrations.flask_client import OAuth
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from requests import RequestException
+from sqlalchemy.exc import IntegrityError
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from admin import admin
+from game import WRONG_TURN, Round, driving_record, finished_scores, is_valid_username
+from models import GameScore, User, daily_board, db, monthly_board, prepare_database
+from quiz import destinations
+from quiz.geo import distance_m
+from quiz.store import ROLLOVER_ZONE, Store, exclusive, next_rollover, utcnow
+
+PUBLIC_FILES = {"quiz.mp4", "poster.jpg", "halftone.png"}
+
+logging.basicConfig(level=logging.INFO)
 
 app = Flask(__name__)
-# if platform.system() != 'Darwin':
-#     app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:////var/data/users.db"
-# else:
-#
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///app.db'
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)  # the host terminates https in front of us
+store = Store()
 
-app.secret_key = os.urandom(24)  # Generate a random key
-auth = HTTPBasicAuth()
 
-users = {
-    os.environ.get('FLASK_USER'): os.environ.get('FLASK_PASSWORD')
-}
+def secret_key():
+    """
+    The key that signs sessions, from SECRET_KEY or else kept in the data folder.
 
-db = SQLAlchemy(app)
+    It has to survive restarts and be the same for all workers. Otherwise everyone
+    is logged out, and their running round is lost, whenever a worker is replaced.
+    """
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    path = store.root / ".secret_key"
+    if not path.exists():
+        with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "w") as file:
+            file.write(secrets.token_hex(32))
+    return path.read_text()
 
+
+app.config.update(
+    SQLALCHEMY_DATABASE_URI=os.environ.get("DATABASE_URL", "sqlite:///app.db"),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=60),
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "1" if os.environ.get("RENDER") else "0") == "1",
+    # Refreshing on every request would let a slow response overwrite a newer session.
+    SESSION_REFRESH_EACH_REQUEST=False,
+    MAX_CONTENT_LENGTH=256 * 1024,
+)
+app.extensions["quiz_store"] = store
+app.register_blueprint(admin)
+db.init_app(app)
 oauth = OAuth(app)
-google = oauth.remote_app(
-    'google',
-    consumer_key=os.environ.get('GOOGLE_OAUTH_KEY'),
-    consumer_secret=os.environ.get('GOOGLE_OAUTH_SECRET'),
-    request_token_params={
-        'scope': ['email', 'https://www.googleapis.com/auth/userinfo.profile']
-    },
-    base_url='https://www.googleapis.com/oauth2/v1/',
-    request_token_url=None,
-    access_token_method='POST',
-    access_token_url='https://accounts.google.com/o/oauth2/token',
-    authorize_url='https://accounts.google.com/o/oauth2/auth',
+google = oauth.register(
+    "google",
+    client_id=os.environ.get("GOOGLE_OAUTH_KEY"),
+    client_secret=os.environ.get("GOOGLE_OAUTH_SECRET"),
+    server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+    client_kwargs={"scope": "openid"},  # only the account id is used, so ask for nothing else
 )
 
+# Several workers start at the same time, and only one of them should do this.
+with exclusive(store.root / "startup.lock"), app.app_context():
+    app.secret_key = secret_key()
+    prepare_database()
+    store.import_legacy()
 
-@app.route('/', methods=['GET', 'POST'])
+
+@lru_cache(maxsize=64)
+def _fingerprint(path, _modified):
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()[:8]
+
+
+@app.template_global()
+def asset(name):
+    """URL of a static file that changes with its content, so browsers can cache it for long."""
+    path = Path(app.static_folder) / name
+    return url_for("static", filename=name, v=_fingerprint(str(path), path.stat().st_mtime_ns))
+
+
+@app.template_global()
+def media(quiz, name):
+    """URL of a published quiz file."""
+    return url_for("quiz_file", quiz_id=quiz.id, name=name, v=int(quiz.file(name).stat().st_mtime))
+
+
+@app.context_processor
+def common():
+    return {"signed_in": "google_id" in session, "login_enabled": bool(os.environ.get("GOOGLE_OAUTH_KEY"))}
+
+
+@app.after_request
+def protect(response):
+    response.headers.setdefault("Content-Security-Policy",
+                                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                "frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://accounts.google.com")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if "v" in request.args and request.endpoint in ("static", "quiz_file") and response.status_code in (200, 206, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
+def upcoming():
+    """When the next destination goes up."""
+    planned = store.scheduled()
+    return min([next_rollover(), *(q.published for q in planned[:1])])
+
+
+def live_quiz(quiz_id):
+    """A quiz that players may see, or a 404."""
+    quiz = store.get(quiz_id)
+    if quiz is None or not quiz.publish_at or quiz.published > utcnow() or not quiz.ready:
+        abort(404)
+    return quiz
+
+
+def is_today(quiz):
+    current = store.current()
+    return current is not None and current.id == quiz.id
+
+
+# Pages
+
+
+@app.route("/")
 def home():
-    """
-    Home page
-    """
-    return render_template('home.html')
+    quiz = store.current()
+    return render_template("home.html", quiz=quiz, played=Round.of(quiz), next_at=upcoming())
 
 
-@app.route('/get_video')
-def get_video():
-    """
-    Get the video file
-    """
-    video_path = os.path.join(os.environ.get('RR_DATA_PATH'), "quiz.mp4")
-    return send_file(video_path, as_attachment=True)
+@app.route("/play")
+@app.route("/play/<quiz_id>")
+def play(quiz_id=None):
+    quiz = live_quiz(quiz_id) if quiz_id else store.current()
+    if quiz is None:
+        return render_template("closed.html", next_at=upcoming()), 503
+    current = Round.of(quiz)
+    if current and not current.finished and current.out_of_time:
+        current.finish(solved=False)
+    if current and current.finished:
+        return redirect(url_for("score", quiz_id=quiz.id))
+    return render_template("play.html", quiz=quiz, today=is_today(quiz), resuming=current is not None,
+                           wrong_turn=WRONG_TURN)
 
 
-# Route for the video page
-@app.route('/video')
-def video():
-    """
-    Video page
-    """
-    # Check if the user has a valid cookie indicating they've played today
-    cookie_value = request.cookies.get('played_today')
-    if cookie_value:
-        # Assuming the cookie format is "true,score=123"
-        played_today, score_daily_score = cookie_value.split(',', 1)  # Extract the played_today part
-        daily_score = score_daily_score.split('=', 1)[1]  # Extract the score part
-        if played_today == 'true':
-            # Redirect to score if they've already played today
-            session['latest_score'] = int(daily_score)
-            return redirect(url_for('score'))
-
-    # Rest of your existing code
-    quiz_path = os.path.join(os.environ.get('RR_DATA_PATH'), "quiz.json")
-    correct_answer = get_answer(quiz_path)
-    return render_template('video.html', correct_answer=correct_answer)
+@app.route("/score")
+@app.route("/score/<quiz_id>")
+def score(quiz_id=None):
+    quiz = live_quiz(quiz_id) if quiz_id else store.current()
+    current = Round.of(quiz)
+    if not current or not current.finished:
+        return redirect(url_for("play", quiz_id=quiz_id))
+    submitted = None
+    if "google_id" in session:
+        submitted = GameScore.query.join(User).filter(User.google_user_id == session["google_id"],
+                                                      GameScore.quiz_id == quiz.id).first()
+    return render_template("score.html", quiz=quiz, round=current, today=is_today(quiz), next_at=upcoming(),
+                           board=daily_board(quiz.id), submitted=submitted, sketch=sketch_route(quiz),
+                           record=driving_record(store.live()))
 
 
-@app.route('/high_scores')
+@app.route("/high_scores")
 def high_scores():
-    """
-    High scores page
-    """
-    daily_scores = User.query.order_by(User.daily_score.desc()).all()
-    monthly_high_scores = get_last_month_high_scores()
-    return render_template('high_scores.html', monthly_high_scores=monthly_high_scores,
-                           daily_high_scores=daily_scores)
+    quiz = store.current()
+    return render_template("high_scores.html", daily=daily_board(quiz.id if quiz else None), monthly=monthly_board(),
+                           month=utcnow().astimezone(ROLLOVER_ZONE), quiz=quiz)
 
 
-@app.route('/info')
+@app.route("/archive")
+def archive():
+    return render_template("archive.html", quizzes=store.live(), scores=finished_scores())
+
+
+@app.route("/info")
 def info():
-    """
-    Info page
-    """
-    return render_template('info.html')
+    return render_template("info.html", wrong_turn=WRONG_TURN, cities=len(destinations.all_destinations()))
 
 
-@app.route('/submit_answer', methods=['POST'])
-def submit_answer():
-    """
-    Handle the answer submission
-    """
-    video_path = os.path.join(os.environ.get('RR_DATA_PATH'), "quiz.mp4")
-    start_time = float(request.form['start_time'])
-    end_time = time.time()
-    time_taken = end_time - start_time
-    daily_score = calculate_score(time_taken, video_path)
-    session['latest_score'] = daily_score
-
-    # Set a cookie that expires at 5 am CEST
-    resp = make_response(redirect(url_for('score')))
-    expiration_datetime = get_expiration_time()
-    score_value = f"{daily_score}"
-    cookie_value = f"true,score={score_value}"
-    resp.set_cookie('played_today', cookie_value, expires=expiration_datetime)
-    return resp
+@app.route("/video")
+def video():
+    return redirect(url_for("play"), 301)
 
 
-# Route for the score page
-@app.route('/score')
-def score():
-    """
-    Score page
-    """
-    user_score = session.get('latest_score', 0)
-
-    daily_scores = User.query.order_by(User.daily_score.desc()).all()
-    quiz_path = os.path.join(os.environ.get('RR_DATA_PATH'), "quiz.json")
-    correct_answer = get_answer(quiz_path)
-    return render_template('score.html', score=user_score, daily_high_scores=daily_scores,
-                           correct_answer=correct_answer)
-
-
-@app.route('/login')
-def login():
-    """
-    Sends the user to the google login page
-    """
-    session['score_to_submit'] = request.args.get('score')
-    return google.authorize(callback=url_for('authorized', _external=True))
-
-
-@app.route('/login_for_delete')
-def login_for_delete():
-    next_url = request.args.get('next', url_for('high_scores'))  # Default to home if not specified
-    session['next_url_after_login'] = next_url
-    return google.authorize(callback=url_for('authorized_for_delete', _external=True))
-
-
-@app.route('/login/authorized')
-def authorized():
-    """
-    Handles the google login callback
-    """
-    resp = google.authorized_response()
-    if resp is None or resp.get('access_token') is None:
-        # Handle the error appropriately
-        return 'Access Denied: reason=%s error=%s' % (
-            request.args['error_reason'],
-            request.args['error_description']
-        )
-
-    session['google_token'] = (resp['access_token'], '')
-    if 'score_to_submit' in session:
-        score = session.pop('score_to_submit')
-        return redirect(url_for('submit_score', score=score))
-    else:
-        return redirect(url_for('home'))
-
-
-@app.route('/login/authorized_for_delete')
-def authorized_for_delete():
-    resp = google.authorized_response()
-    if resp is None or resp.get('access_token') is None:
-        # Handle error...
-        return 'Access Denied...'
-
-    session['google_token'] = (resp['access_token'], '')
-    return redirect(url_for('delete_score'))
-
-
-@app.route('/submit_score')
-def submit_score():
-    """
-    Submit the score to the database
-    """
-    if 'google_token' not in session:
-        return redirect(url_for('login'))
-
-    daily_score = request.args.get('score')
-    try:
-        daily_score = int(daily_score)  # or float(daily_score) if the score can be fractional
-    except ValueError:
-        # Handle the error if conversion fails
-        return "Invalid score value provided", 400
-
-    user_info = google.get('userinfo').data
-    google_user_id = user_info.get('id')
-
-    existing_user = User.query.filter_by(google_user_id=google_user_id).first()
-
-    if existing_user and existing_user.daily_score != -1:
-        # User already submitted a score today
-        return redirect(url_for('already_submitted'))  # Redirect or handle as needed
-    else:
-        # Either no score submitted today or score is -1
-        if existing_user:
-            # Update existing score
-            existing_user.daily_score = daily_score
-            new_game_score = GameScore(score=daily_score, user_id=existing_user.id)
-            db.session.add(new_game_score)
-        else:
-            session['temp_score'] = request.args.get('score')
-            return render_template('enter_username.html', google_user_id=google_user_id)
-
-        db.session.commit()
-        return redirect(url_for('high_scores'))
-
-
-@app.route('/submit_username', methods=['POST'])
-def submit_username():
-    """
-    Submit the username to the database
-    """
-    google_user_id = request.form['google_user_id']
-    username = request.form['username']
-
-    # Check if username is good. Ie. not existing in database and not empty. Check if username has valid qwerty characters.
-    existing = User.query.filter_by(user_name=username).first()
-    if existing:
-        return render_template('enter_username.html', google_user_id=google_user_id, error="Username already exists!")
-    elif not is_valid_username(username):
-        return render_template('enter_username.html', google_user_id=google_user_id,
-                               error="Username must only contain maximum 20 letters or numbers!")
-
-    first_score = session.pop('temp_score', 0)  # Default to 0 if not found
-
-    # Create new score entry with the username
-    new_user = User(google_user_id=google_user_id, user_name=username, daily_score=first_score)
-    db.session.add(new_user)
-    db.session.commit()
-
-    # Create new score entry for the user
-    new_game_score = GameScore(score=first_score, user_id=new_user.id)
-    db.session.add(new_game_score)
-    db.session.commit()
-
-    # Redirect to the appropriate page after username submission
-    return redirect(url_for('high_scores'))
-
-
-@app.route('/already_submitted')
-def already_submitted():
-    """
-    Page for when the user has already submitted a score today
-    """
-    return render_template('already_submitted.html')
-
-
-@app.route('/delete_score')
-def delete_score():
-    if 'google_token' not in session:
-        return redirect(url_for('login', next=url_for('delete_score')))
-
-    user_info = google.get('userinfo').data
-    google_user_id = user_info.get('id')
-
-    user = User.query.filter_by(google_user_id=google_user_id).first()
-    if user:
-        # Delete all GameScore records associated with the user
-        GameScore.query.filter_by(user_id=user.id).delete()
-
-        # Assuming you want to set the score to -1 to indicate deletion, adjust as necessary
-        db.session.delete(user)
-        db.session.commit()
-        return redirect(url_for('high_scores', message='Score deleted successfully.'))
-    else:
-        return redirect(url_for('high_scores', error='User not found.'))
-
-
-
-class User(db.Model):
-    """
-    User model
-    """
-    id = db.Column(db.Integer, primary_key=True)  # User ID
-    google_user_id = db.Column(db.String(100))  # Google User ID
-    user_name = db.Column(db.String(50))  # User name
-    daily_score = db.Column(db.Integer)  # Daily score
-    scores = db.relationship('GameScore', backref='user', lazy=True)
-
-    def __repr__(self):
-        return '<HighScore %r>' % self.user_name
-
-
-class GameScore(db.Model):
-    """
-    Game score model
-    """
-    id = db.Column(db.Integer, primary_key=True)
-    score = db.Column(db.Integer, nullable=False)
-    played_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-
-    # Foreign Key to link scores to a specific user
-    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
-
-
-# Create the database tables
-with app.app_context():
-    db.create_all()
-
-
-@app.route('/explanations')
+@app.route("/explanations")
 def explanations():
-    """
-    Explanations page
-    """
-    quiz_path = os.path.join(os.environ.get('RR_DATA_PATH'), "quiz.json")
-    return render_template('explanations.html', explanations=get_explanations(quiz_path))
+    return redirect(url_for("score", _anchor="clues"))
 
 
-@google.tokengetter
-def get_google_oauth_token():
-    """
-    Get the google oauth token
-    """
-    return session.get('google_token')
+@app.route("/get_video")
+def get_video():
+    quiz = store.current() or abort(404)
+    return redirect(media(quiz, "quiz.mp4"))
 
 
-@auth.verify_password
-def verify_password(username, password):
-    """
-    Verify the username and password
-    :param username:
-    :param password:
-    :return:
-    """
-    if username in users and users[username] == password:
-        return username
+@app.route("/media/<quiz_id>/<name>")
+def quiz_file(quiz_id, name):
+    if name not in PUBLIC_FILES:
+        abort(404)
+    return send_from_directory(live_quiz(quiz_id).folder.resolve(), name, conditional=True)
 
 
-@app.route('/clear_daily_highscore')
-@auth.login_required
-def clear_daily_highscore():
-    """
-    Clear the high scores
-    """
-    with app.app_context():  # This line creates the application context
-        try:
-            # Reset daily scores for all users
-            User.query.update({User.daily_score: -1})
-            db.session.commit()
-        except Exception as e:
-            print("Error resetting daily high scores:", e)
-            db.session.rollback()
-    return "Daily highscores cleared!"
+@app.route("/healthz")
+def health():
+    quiz = store.current()
+    return jsonify(ok=quiz is not None, quiz=quiz.id if quiz else None)
 
 
-@app.route('/clear_quiz')
-@auth.login_required
-def clear_quiz():
-    """
-    Clear the quiz
-    """
-    remove_files_and_folders(os.environ.get('RR_DATA_PATH'))
-    return "Quiz cleared!"
+@app.errorhandler(404)
+def not_found(_error):
+    return render_template("error.html", title="Wrong turn", text="There is no road here. The page may have moved, "
+                                                                  "or the quiz has been taken down."), 404
 
 
-@app.route('/new_quiz_random')
-@auth.login_required
-def new_quiz_random():
-    """
-    Create a new quiz
-    """
-    quiz_creator.create_new_quiz(os.environ.get('RR_DATA_PATH'))
-    return "Quiz created!"
+@app.errorhandler(500)
+def broken_down(_error):
+    return render_template("error.html", title="Breakdown", text="Something under the hood gave out. "
+                                                                 "Try again in a minute."), 500
 
 
-@app.route('/new_quiz/<city_name>')
-@auth.login_required
-def new_quiz(city_name):
-    """
-    Create a new quiz for a given city
-    """
-    # Ensure the city_name is properly passed to your quiz creation logic
-    quiz_creator.create_new_quiz(os.environ.get('RR_DATA_PATH'), city_name)
-    return f"Quiz created for {city_name}!"
+def sketch_route(quiz, size=320, margin=26):
+    """The way the car came, as an SVG path that fits a square, north up."""
+    points = quiz.route[::max(1, len(quiz.route) // 160)] + quiz.route[-1:]
+    if len(points) < 3:
+        return None
+    west, south = min(p[1] for p in points), min(p[0] for p in points)
+    flat = [(distance_m((south, west), (south, lng)), distance_m((south, west), (lat, west))) for lat, lng in points]
+    width, height = max(x for x, _ in flat), max(y for _, y in flat)
+    scale = (size - 2 * margin) / max(width, height, 1)
+    left, low = (size - width * scale) / 2, (size + height * scale) / 2
+    spots = [(round(left + x * scale, 1), round(low - y * scale, 1)) for x, y in flat]
+    return {"path": "M" + "L".join(f"{x} {y}" for x, y in spots), "start": spots[0], "end": spots[-1], "size": size}
 
 
-@app.route('/new_frames')
-@auth.login_required
-def new_frames():
-    """
-    Create new frames for the quiz
-    """
-    street_view_collector.create_new_frames(os.environ.get('RR_DATA_PATH'))
-    return "Frames created!"
-
-@app.route('/new_video')
-@auth.login_required
-def new_video():
-    """
-    Create new video from the quiz
-    """
-    video_creator.create_new_video(os.environ.get('RR_DATA_PATH'))
-    return "Video created!"
+# A round, played over these calls
 
 
-def get_last_month_high_scores():
-    """
-    Get the total scores for each user over the current month, including user names.
-    """
-    # Calculate the start of the current month
-    today = datetime.utcnow()
-    start_of_month = datetime(today.year, today.month, 1)
-
-    # Query to sum scores for each user over the current month and join with the User table to get user names
-    monthly_scores = (db.session.query(
-        User.user_name,  # Include user_name in the query
-        func.sum(GameScore.score).label('total_score')
-    ).join(User, User.id == GameScore.user_id)
-                      .filter(GameScore.played_at >= start_of_month)
-                      .group_by(User.id)
-                      .order_by(func.sum(GameScore.score).desc())
-                      .all())
-
-    # This will return a list of tuples, each containing (user_name, total_score)
-    return monthly_scores
+@app.post("/api/rounds/<quiz_id>/start")
+def start_round(quiz_id):
+    quiz = live_quiz(quiz_id)
+    current = Round.start(quiz, ranked=is_today(quiz))
+    return jsonify(elapsed=round(current.elapsed, 2), wrong=current.wrong, finished=current.finished)
 
 
+def _running_round(quiz_id):
+    current = Round.of(live_quiz(quiz_id))
+    if current is None:
+        abort(409)
+    return current
 
-if __name__ == '__main__':
+
+def _over(current):
+    return jsonify(result="over", score=current.score, next=url_for("score", quiz_id=current.quiz.id))
+
+
+@app.post("/api/rounds/<quiz_id>/guess")
+def guess(quiz_id):
+    current = _running_round(quiz_id)
+    if not current.finished and current.out_of_time:
+        current.finish(solved=False)
+    if current.finished:
+        return _over(current)
+    text = str((request.get_json(silent=True) or {}).get("guess", "")).strip()[:80]
+    if not destinations.normalise(text):
+        return jsonify(result="empty")
+    answer = current.quiz.destination
+    if destinations.is_correct(text, answer):
+        current.finish(solved=True)
+        return jsonify(result="correct", score=current.score, city=answer.name,
+                       next=url_for("score", quiz_id=quiz_id))
+    current.wrong_turn()
+    return jsonify(result="wrong", wrong=current.wrong, warmth=destinations.warmth(text, answer))
+
+
+@app.post("/api/rounds/<quiz_id>/give-up")
+def give_up(quiz_id):
+    current = _running_round(quiz_id)
+    current.finish(solved=False)
+    return _over(current)
+
+
+@app.get("/api/rounds/<quiz_id>/clues")
+def clues(quiz_id):
+    response = jsonify(clues=_running_round(quiz_id).heard())
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# Signing in, which is only needed to get on the leaderboard
+
+
+@app.route("/login")
+def login():
+    """Send the player to Google, and remember what they came for."""
+    if not os.environ.get("GOOGLE_OAUTH_KEY"):
+        abort(404)
+    session["after_login"] = "delete" if request.args.get("to") == "delete" else "submit"
+    if request.args.get("quiz"):
+        session["submit_quiz"] = request.args["quiz"][:20]
+    return google.authorize_redirect(url_for("authorized", _external=True))
+
+
+@app.route("/login/authorized")
+def authorized():
+    """Google sends the player back here."""
+    try:
+        token = google.authorize_access_token()
+    except (OAuthError, RequestException) as error:
+        app.logger.warning("Sign-in failed: %s", type(error).__name__)
+        flash("Google sign-in did not go through. Please try again.", "error")
+        return redirect(url_for("high_scores"))
+    session["google_id"] = token["userinfo"]["sub"]
+    if session.pop("after_login", "submit") == "delete":
+        return redirect(url_for("delete_score"))
+    return redirect(url_for("submit_score"))
+
+
+@app.route("/submit_score")
+def submit_score():
+    """Put the player's own finished round on the leaderboard."""
+    google_id = session.get("google_id")
+    if not google_id:
+        return redirect(url_for("login"))
+    user = User.query.filter_by(google_user_id=google_id).first()
+    if user is None:
+        return render_template("enter_username.html")
+
+    quiz_id = session.pop("submit_quiz", None)
+    quiz = store.get(quiz_id) if quiz_id else store.current()
+    current = Round.of(quiz)
+    if not current or not current.finished:
+        flash("Finish today's drive first, then your score can go on the board.", "error")
+        return redirect(url_for("high_scores"))
+    if not current.ranked:
+        flash("Drives from the archive are for fun and do not count for the leaderboard.", "error")
+        return redirect(url_for("high_scores"))
+    db.session.add(GameScore(score=current.score, user_id=user.id, quiz_id=quiz.id))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return redirect(url_for("already_submitted"))
+    flash(f"{current.score} points are on the board, {user.user_name}.", "success")
+    return redirect(url_for("high_scores"))
+
+
+@app.post("/submit_username")
+def submit_username():
+    """Create the player's account. The Google id comes from the sign-in, not from the form."""
+    google_id = session.get("google_id")
+    if not google_id:
+        return redirect(url_for("login"))
+    if User.query.filter_by(google_user_id=google_id).first():
+        return redirect(url_for("submit_score"))
+    username = request.form.get("username", "").strip()
+    error = None
+    if not is_valid_username(username):
+        error = "Use 1 to 20 letters, numbers or underscores."
+    elif User.query.filter(db.func.lower(User.user_name) == username.lower()).first():
+        error = "Somebody already drives under that name."
+    if error:
+        return render_template("enter_username.html", error=error, username=username), 400
+    db.session.add(User(google_user_id=google_id, user_name=username))
+    db.session.commit()
+    return redirect(url_for("submit_score"))
+
+
+@app.route("/already_submitted")
+def already_submitted():
+    return render_template("already_submitted.html", next_at=upcoming())
+
+
+@app.route("/login_for_delete")
+def login_for_delete():
+    return redirect(url_for("login", to="delete"))
+
+
+@app.route("/delete_score", methods=["GET", "POST"])
+def delete_score():
+    """Delete the player's account with all scores, after they confirm it."""
+    google_id = session.get("google_id")
+    if not google_id:
+        return redirect(url_for("login", to="delete"))
+    user = User.query.filter_by(google_user_id=google_id).first()
+    if user is None:
+        session.pop("google_id")
+        flash("There are no scores under this Google account.", "error")
+        return redirect(url_for("high_scores"))
+    if request.method == "GET":
+        return render_template("delete_account.html", user=user)
+    db.session.delete(user)
+    db.session.commit()
+    session.pop("google_id")
+    flash("Your name and all your scores are deleted.", "success")
+    return redirect(url_for("high_scores"))
+
+
+if __name__ == "__main__":
     app.run(debug=False)

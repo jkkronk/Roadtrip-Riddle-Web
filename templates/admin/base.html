@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}Garage{% endblock %} · Roadtrip Riddle</title>
+  <link rel="icon" href="{{ asset('icon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ asset('app.css') }}">
+  <link rel="stylesheet" href="{{ asset('admin.css') }}">
+  <script src="{{ asset('app.js') }}" defer></script>
+  <script src="{{ asset('admin.js') }}" defer></script>
+</head>
+<body class="shop">
+{% block body %}{% endblock %}
+</body>
+</html>

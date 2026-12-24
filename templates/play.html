@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}On the road · Roadtrip Riddle{% endblock %}
+{% block colour %}#141414{% endblock %}
+{% block head %}<script src="{{ asset('play.js') }}" defer></script>{% endblock %}
+{% block body %}
+<main class="drive" id="drive"
+      data-api="{{ url_for('home') }}api/rounds/{{ quiz.id }}/" data-duration="{{ quiz.duration }}"
+      data-starts="{% for clue in quiz.clues %}{{ clue.start }}{{ ' ' if not loop.last }}{% endfor %}"
+      data-wrong-turn="{{ wrong_turn }}" data-resuming="{{ '1' if resuming else '' }}">
+  {{ parts.top() }}
+  <h1 class="visually-hidden">{{ "Today's drive" if today else "A past drive" }}</h1>
+  <div class="dash">
+    <div class="dash__road">
+      <div class="stage">
+        <video id="video" src="{{ media(quiz, 'quiz.mp4') }}" preload="auto" playsinline disablepictureinpicture tabindex="-1"></video>
+        <div class="ready" id="ready">
+          <p class="title">{{ "The clock is still running" if resuming else "Ready to roll?" }}</p>
+          <ul>
+            <li>Turn the sound on, or read along.</li>
+            <li>The faster you name the city, the more points.</li>
+            <li>A wrong guess costs {{ wrong_turn }} points and tells you if you are close.</li>
+          </ul>
+          <div><button class="btn btn--big" id="start" type="button">{{ "Get back in" if resuming else "Start the car" }}</button></div>
+        </div>
+        <button class="stage__sound" id="sound" type="button" aria-pressed="false" aria-label="Mute" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/>
+            <path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.3a8 8 0 0 1 0 11.4"/>
+            <path class="off" d="m16 9.5 5 5m0-5-5 5"/>
+          </svg>
+        </button>
+        <p class="stage__last" id="last" role="status" hidden></p>
+      </div>
+      <div class="lane" id="lane" aria-hidden="true">
+        <div class="lane__marks"></div>
+        <div class="lane__done"></div>
+        {% for clue in quiz.clues %}
+        <span class="lane__post" style="left: {{ (clue.start / quiz.duration * 100) | round(2) }}%">{{ loop.index }}</span>
+        {% endfor %}
+        <svg class="lane__car" viewBox="0 0 62 38">
+          <path d="M3 27v-8q0-4 5-5l9-2 7-7q2-2 5-2h12q3 0 5 2l7 8q6 1 6 6v8q0 2-2 2H5q-2 0-2-2z" fill="#ffcd00" stroke="#141414" stroke-width="3"/>
+          <path d="m21 13 6-5.5h5V13zM36 13V7.5h5l5 5.5z" fill="#141414"/>
+          <circle cx="16" cy="29" r="6.5" fill="#141414"/><circle cx="16" cy="29" r="2.5" fill="#fff"/>
+          <circle cx="46" cy="29" r="6.5" fill="#141414"/><circle cx="46" cy="29" r="2.5" fill="#fff"/>
+        </svg>
+      </div>
+      <form class="guess" id="guess" autocomplete="off">
+        <div class="plate">
+          <span class="plate__band" aria-hidden="true">RR</span>
+          <label class="visually-hidden" for="city">What is our destination?</label>
+          <input id="city" name="city" type="text" placeholder="Atlantis" maxlength="60" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" disabled>
+        </div>
+        <button class="btn" type="submit" disabled>Guess</button>
+      </form>
+      <div class="report">
+        <p id="report" role="status">Your guess goes on the number plate.</p>
+        <button class="linkish" id="give-up" type="button" hidden>Give up and show me</button>
+      </div>
+    </div>
+    <aside class="dash__clues">
+      <p class="worth"><span>A right answer<br> is now worth</span><output id="worth">100</output></p>
+      <ol class="clues" id="clues" aria-live="polite" aria-label="Clues"></ol>
+    </aside>
+  </div>
+  <noscript><p class="flash flash--error">The game needs JavaScript to run the clock.</p></noscript>
+</main>
+{% endblock %}
