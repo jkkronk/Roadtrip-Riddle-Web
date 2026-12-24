@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 MUSIC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "music.mp3")
 
 START_DISTANCE = 9_000.0  # metres from the destination, as the crow flies
+GOOD_ENOUGH = 0.8  # of 1, see `Provider.plan`. Above this, no other roads are tried
 LONGEST_DETOUR = 45_000.0  # a longer route goes around a bay or a mountain and arrives by motorway
 
 # Name shown to the admin, and share of the total time.
@@ -88,20 +89,20 @@ def find_drive(destination, provider, tries=8):
     """
     A road into the city that has pictures along the way: (route, shots), or None.
 
-    Starts are tried in all directions around the city. The first road on which all scenes can be
-    filled wins; otherwise the one with the most scenes.
+    Starts are tried in all directions around the city. The first road that is good enough wins,
+    and otherwise the best one.
     """
-    best, best_share, turn = None, 0.0, random.uniform(0, 360)
+    best, best_mark, turn = None, 0.0, random.uniform(0, 360)
     for bearing in random.sample(range(tries), tries):
         start = offset(destination.point, turn + bearing * 360 / tries, START_DISTANCE)
         route = provider.find_route(start, destination.point)
         if route is None or not 2_500 < route.length < LONGEST_DETOUR:
             continue
-        shots, share = provider.plan(route, destination.point)
-        log.info("Route of %.1f km from %.4f,%.4f has %.0f%% of the scenes", route.length / 1000, *start, share * 100)
-        if shots and share > best_share:
-            best, best_share = (route, shots), share
-        if best_share >= 1:
+        shots, mark = provider.plan(route, destination.point)
+        log.info("Route of %.1f km from %.4f,%.4f gets %.0f of 100", route.length / 1000, *start, mark * 100)
+        if shots and mark > best_mark:
+            best, best_mark = (route, shots), mark
+        if best_mark >= GOOD_ENOUGH:
             break
     return best
 

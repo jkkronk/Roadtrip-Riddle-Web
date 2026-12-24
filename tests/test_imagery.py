@@ -1,4 +1,5 @@
 import math
+import zlib
 from types import SimpleNamespace
 
 import cv2
@@ -8,6 +9,7 @@ import requests
 
 from quiz.geo import Route, angle_diff, bearing, distance_m, offset
 from quiz.imagery import DemoRoad, ImageryError, PictureFolder, Provider, Shot, choose_provider, credit_for, lens, scenes
+from quiz.imagery.audition import judge
 from quiz.imagery.open import Mapillary, OpenStreets, Panoramax, Picture, Source
 
 START = (53.35, -6.26)
@@ -99,13 +101,23 @@ def snap(along, car="a", compass=0.0, right=3.0, sphere=False, **more):
                    sphere=sphere, camera={} if sphere else {"focal": 0.7}, **more)
 
 
+def street(name, size=(400, 300)):
+    """A picture with something to see everywhere, and different things for each name."""
+    random = np.random.default_rng(zlib.crc32(name.encode()))
+    noise = cv2.GaussianBlur(random.integers(0, 255, (size[1], size[0], 3), np.uint8), (0, 0), size[0] / 200).astype(np.float32)
+    return np.clip(125 + (noise - noise.mean()) * 24 / noise.std(), 0, 255).astype(np.uint8)
+
+
 class Shelf(Source):
     """A collection of pictures in memory."""
     name = "mapillary"
 
-    def __init__(self, pictures):
+    def __init__(self, pictures, looks=lambda picture: street(picture.id, (800, 400) if picture.sphere else (400, 300))):
         super().__init__()
-        self.pictures, self.asked = pictures, 0
+        self.pictures, self.looks, self.asked = pictures, looks, 0
+
+    def download(self, picture_id, small=False):
+        return self.looks(next(p for p in self.pictures if p.id == picture_id))
 
     def search(self, box):
         self.asked += 1
@@ -119,8 +131,8 @@ def drive(start, end, step=6, car="a", **more):
 
 
 def test_a_drive_has_six_scenes_and_ends_in_the_city():
-    shots, share = OpenStreets([Shelf(drive(0, 9000))]).plan(STRAIGHT)
-    assert share == 1
+    shots, mark = OpenStreets([Shelf(drive(0, 9000))]).plan(STRAIGHT)
+    assert mark > 0.9
     groups = {}
     for shot in shots:
         groups.setdefault(shot.scene, []).append(shot.along)
@@ -177,6 +189,77 @@ def test_a_plain_picture_has_to_look_at_the_landmark_already():
     assert scenes.landmark_view([snap(9000 + n * 5, "s", compass=90.0, right=0) for n in range(6)], landmark) is None
 
 
+# Looking at them before they are used
+
+
+def views(change=lambda image: None, size=(500, 500)):
+    result = [street(f"view {n}", size) for n in range(5)]
+    for image in result:
+        change(image)
+    return result
+
+
+def paint(rows, colour, columns=slice(None)):
+    def change(image):
+        image[rows, columns] = colour
+    return change
+
+
+def test_a_good_scene_gets_a_good_mark():
+    mark, floor = judge(views(), 100)
+    assert mark > 0.95 and floor == 1
+
+
+@pytest.mark.parametrize("change", [paint(slice(None), 255), paint(slice(None), 8), paint(slice(200, None), 252)])
+def test_burnt_out_and_black_pictures_are_useless(change):
+    assert judge(views(change), 100)[0] == 0
+
+
+def test_a_scene_loses_marks_for_the_car_and_for_having_nothing_to_see():
+    mark, floor = judge(views(paint(slice(350, None), 30)), 100)
+    assert floor == pytest.approx(0.7, abs=0.03) and mark > 0.9
+    mark, floor = judge(views(paint(slice(305, None), 30)), 100)
+    assert floor == pytest.approx(0.61, abs=0.03) and 0.3 < mark < 0.9
+    assert judge(views(paint(slice(0, 270), 170)), 100)[0] < 0.6
+
+
+def test_equipment_in_the_sky_of_every_360_degree_picture_is_noticed():
+    def rig(image):
+        cv2.ellipse(image, (250, 0), (110, 110), 0, 0, 180, (30, 30, 30), -1)
+        cv2.ellipse(image, (250, 0), (70, 70), 0, 0, 180, (220, 220, 220), -1)
+    assert judge(views(rig), 100, sphere=True)[0] < 0.3 < judge(views(), 100, sphere=True)[0]
+
+
+def test_bad_scenes_are_swapped_for_better_ones():
+    # The first car takes the larger pictures, in the middle of the road. But they are all white.
+    cars = [*drive(0, 9000, 5, "white", right=0), *drive(2, 9000, 6, "fine", right=8.0, width=1600, height=1200)]
+    blank = np.full((300, 400, 3), 255, np.uint8)
+    shots, mark = OpenStreets([Shelf(cars, lambda p: blank if p.sequence == "white" else street(p.id))]).plan(STRAIGHT)
+    assert {shot.author for shot in shots} == {"driver fine"} and len({shot.scene for shot in shots}) == 6
+    assert mark > 0.9 and {shot.floor for shot in shots} == {1.0}
+
+
+def test_nothing_is_made_of_pictures_that_are_all_bad():
+    blank = np.full((300, 400, 3), 255, np.uint8)
+    assert OpenStreets([Shelf(drive(0, 9000), lambda p: blank)]).plan(STRAIGHT) == ([], 0.0)
+
+
+def test_a_landmark_nobody_can_see_is_left_out():
+    landmark = offset(END, 0, 100)
+    square = [snap(9000 + n * 5, "s", right=0) for n in range(8)]
+    shelf = Shelf([*drive(0, 8950), *square], lambda p: np.zeros((300, 400, 3), np.uint8) if p.sequence == "s" else street(p.id))
+    assert {shot.author for shot in OpenStreets([shelf]).plan(STRAIGHT, landmark)[0]} == {"driver a"}
+
+
+def test_the_view_follows_the_car_around_a_corner():
+    corner = offset(START, 0, 60)
+    around = [offset(START, 0, n * 6) for n in range(10)] + [offset(corner, 90, n * 6) for n in range(1, 10)]
+    group = [Picture("mapillary", str(n), *point, 0.0, "s", sphere=True) for n, point in enumerate(around)]
+    ways = scenes.directions(group, [0.0] * len(group))
+    assert abs(angle_diff(ways[0], 0)) < 1 and abs(angle_diff(ways[-1], 90)) < 1
+    assert max(abs(angle_diff(a, b)) for a, b in zip(ways, ways[1:])) < 35
+
+
 # The two collections
 
 
@@ -228,6 +311,26 @@ def test_reading_panoramax():
     assert lens.angle_of_view(4000, 3000, **flat.camera) == pytest.approx(70, abs=0.5)
 
 
+def test_one_panoramax_picture_is_asked_for_by_its_plain_id():
+    source, asked = Panoramax(), []
+    source.session = SimpleNamespace(get=lambda url, params, timeout: asked.append(params) or Reply({"features": [item()]}))
+    assert source.look_up("p1") == "https://y" and asked == [{"ids": "p1"}]
+
+
+@pytest.mark.parametrize("source,found", [(mapillary, image(thumb_1024_url="https://small")), (panoramax, item())])
+def test_a_first_look_uses_a_small_picture(source, found):
+    if source is panoramax:
+        found["assets"]["sd"] = {"href": "https://small"}
+    collection, asked = source([found]), []
+    collection.search((0, 0, 1, 1))
+    picture = cv2.imencode(".png", street("a"))[1].tobytes()
+    collection.session = SimpleNamespace(get=lambda url, timeout: asked.append(url) or SimpleNamespace(
+        content=picture, raise_for_status=lambda: None))
+    assert collection.download(found["id"], small=True).shape == (300, 400, 3)
+    collection.download(found["id"])
+    assert asked[0] == "https://small" and asked[1] in ("https://x", "https://y")
+
+
 def test_pictures_without_an_open_licence_are_left_alone():
     assert panoramax([item(license="proprietary"), item(license=None)]).search((0, 0, 1, 1)) == ([], 2)
 
@@ -256,15 +359,15 @@ def test_one_collection_may_be_down():
 
         def search(self, box):
             raise requests.ConnectionError("no")
-    shots, share = OpenStreets([Shelf(drive(0, 9000)), Down([])]).plan(STRAIGHT)
-    assert share == 1 and shots
+    shots, mark = OpenStreets([Shelf(drive(0, 9000)), Down([])]).plan(STRAIGHT)
+    assert mark > 0.9 and shots
     with pytest.raises(ImageryError, match="None of the picture sources"):
         OpenStreets([Down([])]).plan(STRAIGHT)
 
 
 def test_pictures_come_back_plain():
     source = Shelf([])
-    source.download = lambda picture_id: sphere(0) if picture_id == "round" else photograph(0, 70, (1200, 900))
+    source.download = lambda picture_id, small: sphere(0) if picture_id == "round" else photograph(0, 70, (1200, 900))
     streets = OpenStreets([source])
     view = streets.fetch(Shot(*START, 0, 0, "mapillary/round", camera={"compass": 0.0}))
     assert apart(view, photograph(0, lens.VIEW, view.shape[1::-1])) < 1.5

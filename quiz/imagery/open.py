@@ -6,9 +6,9 @@ that allow reuse in a video as long as they are credited. The roads come from Op
 """
 import logging
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -17,6 +17,7 @@ import requests
 from quiz.destinations import USER_AGENT
 from quiz.geo import angle_diff, bearing, distance_m, smooth_headings
 from quiz.imagery import lens, scenes
+from quiz.imagery.audition import LOOKS, judge
 from quiz.imagery.base import TITLES, ImageryError, Provider, Shot, make_session
 
 log = logging.getLogger(__name__)
@@ -72,14 +73,14 @@ class Source:
     def __init__(self):
         self.session = make_session()
         self.session.headers["User-Agent"] = USER_AGENT
-        self._urls = {}
+        self._urls, self._small = {}, {}  # where to get a picture, in full and about 1000 to 2000 pixels wide
 
     def search(self, box):
         """Everything in an area: (usable pictures, how many there were in the answer)."""
         raise NotImplementedError
 
     def look_up(self, picture_id):
-        """Where to download a picture."""
+        """Where to download a picture in full."""
         raise NotImplementedError
 
     def pictures_in(self, box, depth=0):
@@ -89,8 +90,8 @@ class Source:
         # City centres have more pictures than fit in an answer. Ask for smaller areas instead.
         return [p for half in split(box) for p in self.pictures_in(half, depth + 1)]
 
-    def download(self, picture_id):
-        url = self._urls.get(picture_id) or self.look_up(picture_id)
+    def download(self, picture_id, small=False):
+        url = (small and self._small.get(picture_id)) or self._urls.get(picture_id) or self.look_up(picture_id)
         response = self.session.get(url, timeout=60)
         response.raise_for_status()
         return cv2.imdecode(np.frombuffer(response.content, np.uint8), cv2.IMREAD_COLOR)
@@ -101,7 +102,7 @@ class Mapillary(Source):
     licence = "CC BY-SA 4.0"
     url = "https://graph.mapillary.com"
     fields = ("id,sequence,captured_at,compass_angle,computed_compass_angle,geometry,computed_geometry,computed_rotation,"
-              "camera_type,camera_parameters,width,height,creator,quality_score,thumb_original_url")
+              "camera_type,camera_parameters,width,height,creator,quality_score,thumb_original_url,thumb_1024_url")
 
     def __init__(self, token):
         super().__init__()
@@ -139,7 +140,7 @@ class Mapillary(Source):
             fov = lens.angle_of_view(width or 4, height or 3, **camera)
         lng, lat = geometry["coordinates"][:2]
         quality = item.get("quality_score")
-        self._urls[item["id"]] = item["thumb_original_url"]
+        self._urls[item["id"]], self._small[item["id"]] = item["thumb_original_url"], item.get("thumb_1024_url")
         return Picture(self.name, item["id"], lat, lng, compass % 360, str(item.get("sequence")),
                        str(item.get("captured_at") or ""), (item.get("creator") or {}).get("username", ""), self.licence,
                        sphere, fov, width, height, camera, 0.5 if quality is None else float(quality))
@@ -185,13 +186,13 @@ class Panoramax(Source):
         camera = {} if sphere else {"focal": (width / max(width, height, 1) if width else 1.0) / 2 / math.tan(
             math.radians(min(fov, lens.WIDEST) / 2))}
         lng, lat = item["geometry"]["coordinates"][:2]
-        self._urls[item["id"]] = picture
+        self._urls[item["id"]], self._small[item["id"]] = picture, item["assets"].get("sd", {}).get("href")
         return Picture(self.name, item["id"], lat, lng, float(facts["view:azimuth"]) % 360, str(item.get("collection")),
                        str(facts.get("datetime") or ""), facts.get("geovisio:producer") or (makers or [""])[0], licence,
                        sphere, fov if sphere else min(fov, lens.WIDEST), int(width or 0), int(height or 0), camera)
 
     def look_up(self, picture_id):
-        items = self._items(ids=f'["{picture_id}"]')
+        items = self._items(ids=picture_id)
         if not items:
             raise requests.HTTPError(f"Panoramax no longer has picture {picture_id}")
         return items[0]["assets"]["hd"]["href"]
@@ -204,6 +205,8 @@ class OpenStreets(Provider):
     max_off_road = 22.0  # metres between a picture and the road
     max_off_heading = 35.0  # degrees between where a picture looks and where the road goes
     reach = 9_000.0  # metres of road that are searched for pictures
+    rounds = 10  # how often scenes are swapped for better ones
+    lowest_mark = 0.3  # scenes below this are never used
 
     def __init__(self, sources):
         super().__init__()
@@ -238,7 +241,7 @@ class OpenStreets(Provider):
         """
         Choose the scenes for a drive.
 
-        :return: (shots in driving order, share of the wanted scenes that were found)
+        :return: (shots in driving order, how good the drive is from 0 to 1)
         """
         end = route.length
         # The last kilometre decides. If there is nothing there, the rest need not be searched.
@@ -254,18 +257,92 @@ class OpenStreets(Provider):
                 continue
             off[picture.id] = 0.5 * aside / self.max_off_road + 0.5 * turned / self.max_off_heading
             usable.append((picture, along))
-        chosen = scenes.choose(usable, off, end)
-        if chosen is None:
+        chosen = self._cast(usable, off, route)
+        if not chosen:
             return [], 0.0
         shots = []
-        for number, (_, _, _, group) in enumerate(chosen):
-            ways = smooth_headings([route.heading_at(route.locate(p.point)[0]) for p in group])
-            shots += self._scene(number, [(p, way if p.sphere else p.compass) for p, way in zip(group, ways)], route)
+        for number, (group, _, floor) in enumerate(chosen):
+            shots += [replace(shot, floor=floor) for shot in self._drive_through(number, group, route)]
         if landmark:
-            view = scenes.landmark_view(self._gather([self._around(landmark, 190)]), landmark)
-            if view:
-                shots += self._scene(len(chosen), view, route)
-        return shots, len(chosen) / scenes.SCENES
+            shots += self._arrival(len(chosen), landmark, route)
+        return shots, sum(mark for _, mark, _ in chosen) / scenes.SCENES
+
+    def _cast(self, usable, off, route):
+        """
+        Choose scenes, look at them, and swap the ones that disappoint: [(pictures, mark, floor)]. See `judge`.
+
+        Scenes by the same car on the same day tend to look alike, so one bad scene also counts against its neighbours.
+        """
+        seen, cars, known = {}, defaultdict(lambda: [0.8]), {}
+
+        def key(group):
+            return group[0].id, group[-1].id
+
+        def guess(group):
+            car = cars[group[0].source, group[0].sequence]
+            return float(np.mean([seen.get(p.id, sum(car) / len(car)) for p in group]))
+
+        def taste(group):
+            mark = guess(group)
+            return None if mark < self.lowest_mark else mark
+
+        for _ in range(self.rounds):
+            chosen = scenes.choose(usable, off, route.length, taste)
+            fresh = [group for group in chosen or [] if key(group) not in known]
+            if not fresh:
+                break
+            for group, (mark, floor) in zip(fresh, self._audition([self._drive_through(0, g, route) for g in fresh])):
+                known[key(group)] = mark, floor
+                cars[group[0].source, group[0].sequence].append(mark)
+                for picture in group:
+                    seen[picture.id] = min(mark, seen.get(picture.id, 1.0))
+        else:
+            chosen = scenes.choose(usable, off, route.length, lambda g: taste(g) if key(g) in known else None)
+        return [(group, *known[key(group)]) for group in chosen or []]
+
+    def _audition(self, casts):
+        """What `judge` says about each of these lists of shots."""
+        def small(shot):
+            try:
+                return self.fetch(shot, small=True)
+            except (requests.RequestException, cv2.error) as error:
+                log.warning("No picture to judge: %s", type(error).__name__)
+                return None
+
+        picks = []
+        for shots in casts:
+            pick = [shots[i] for i in np.unique(np.linspace(0, len(shots) - 1, LOOKS).round().astype(int))]
+            if "compass" in pick[0].camera:
+                # All of them turned by the same angle, so that the car itself is in the same place in every picture.
+                turn = float(np.median([angle_diff(s.camera["compass"], s.heading) for s in pick]))
+                pick = [replace(s, heading=(s.camera["compass"] + turn) % 360) for s in pick]
+            picks.append(pick)
+        with ThreadPoolExecutor(self.workers) as pool:
+            views = iter(list(pool.map(small, [shot for pick in picks for shot in pick])))
+        return [judge([v for v in [next(views) for _ in pick] if v is not None], pick[0].fov, "compass" in pick[0].camera)
+                for pick in picks]
+
+    def _drive_through(self, number, group, route):
+        """Shots that look where the car goes."""
+        ways = scenes.directions(group, [route.heading_at(route.locate(p.point)[0]) for p in group])
+        return self._scene(number, [(p, way if p.sphere else p.compass) for p, way in zip(group, ways)], route)
+
+    def _arrival(self, number, landmark, route):
+        """A last scene that looks at the landmark, or nothing."""
+        spots = self._gather([self._around(landmark, 190)])
+        for _ in range(4):
+            view = scenes.landmark_view(spots, landmark)
+            if view is None:
+                break
+            shots = self._scene(number, view, route)
+            mark, floor = self._audition([shots])[0]
+            if mark >= self.lowest_mark:
+                # A 360 degree picture that is turned towards the landmark has the car in a different place each time.
+                turned = any("compass" in shot.camera and abs(shot.drift) > 8 for shot in shots)
+                return [replace(shot, floor=min(floor, 0.75) if turned else floor) for shot in shots]
+            rejected = {picture.id for picture, _ in view}
+            spots = [p for p in spots if p.id not in rejected]
+        return []
 
     @staticmethod
     def _around(point, metres):
@@ -288,9 +365,9 @@ class OpenStreets(Provider):
                 camera={**picture.camera, **({"compass": picture.compass} if picture.sphere else {})}))
         return result
 
-    def fetch(self, shot):
+    def fetch(self, shot, small=False):
         source, _, picture_id = shot.source.partition("/")
-        image = self.sources[source].download(picture_id)
+        image = self.sources[source].download(picture_id, small)
         if image is None:
             return None
         if "compass" in shot.camera:

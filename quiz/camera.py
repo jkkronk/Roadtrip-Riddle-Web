@@ -150,26 +150,73 @@ def thumbnail(image):
     return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 
 
-def find_bonnet(pictures):
-    """
-    How much of the pictures' height shows the street, before the car's own bonnet begins.
+SIGHT = 5.0  # how strong an edge has to be to count as part of the car
 
-    Whatever stays in the same place in every picture is part of the car, or a caption that
-    the dashcam wrote into its pictures.
+
+def structure(pictures):
+    """Per pixel: how strong the edges are that stay in the same place in all pictures, and how strong edges are at all."""
+    kept = every = 0
+    soft = [cv2.GaussianBlur(p, (0, 0), 1.2) for p in pictures]
+    for across, down in ((0, 1), (1, 0)):
+        edges = np.array([cv2.Sobel(p, cv2.CV_32F, across, down, scale=0.25) for p in soft])
+        low, high = np.percentile(edges, [20, 80], axis=0)
+        kept = kept + (np.minimum(np.abs(low), np.abs(high)) * (np.sign(low) == np.sign(high))).max(axis=-1)
+        every = every + np.abs(edges).mean(axis=0).max(axis=-1)
+    return kept, every
+
+
+def steady_lines(pictures, fov, count=5):
+    """
+    Lines across the middle of the lower half that are in the same place in every picture: [(strength, top row)].
+
+    Nothing on the road stays where it is while the car drives, except what is far away. So the search
+    begins well below the horizon, which is in the middle.
+    """
+    height, width = pictures[0].shape[:2]
+    soft = np.array([cv2.GaussianBlur(p, (0, 0), 1.2) for p in pictures])
+    start = int(height / 2 + math.tan(math.radians(12)) / math.tan(math.radians(fov / 2)) * width / 2)
+    edges = np.array([cv2.Sobel(p, cv2.CV_32F, 0, 1, scale=0.25) for p in soft])[:, start:, int(width * 0.28):int(width * 0.72)]
+    if edges.shape[1] < 8:
+        return []
+    # An edge of the car is there in nearly every picture, and always from light to dark or from dark to light.
+    low, high = np.percentile(edges, [15, 85], axis=0)
+    strength = np.minimum((np.minimum(np.abs(low), np.abs(high)) * (np.sign(low) == np.sign(high))).max(axis=-1), 14)
+    strength[:-1][np.cumprod(np.diff(strength, axis=0) <= 0, axis=0) > 0] = 0  # the lower end of something above the start
+    lines = []
+    for _ in range(count):
+        # The strongest way from the left to the right that goes up or down by at most one pixel at a time.
+        best, back = strength[:, 0].copy(), []
+        for column in strength.T[1:]:
+            ways = np.stack([np.r_[-np.inf, best[:-1]] - 1, best, np.r_[best[1:], -np.inf] - 1])
+            back.append(ways.argmax(axis=0))
+            best = ways.max(axis=0) + column
+        rows = [int(best.argmax())]
+        for step in reversed(back):
+            rows.append(rows[-1] + int(step[rows[-1]]) - 1)
+        rows = rows[::-1]
+        lines.append((float(best.max()) / len(rows), start + float(np.percentile(rows, 10))))
+        for column, row in enumerate(rows):
+            strength[max(0, row - 4):row + 5, column] = 0
+    return lines
+
+
+def find_bonnet(pictures, fov):
+    """
+    How much of the pictures' height shows the street, before the car's own bonnet or roof begins.
+
+    :param pictures: small pictures of one scene
+    :param fov: how many degrees they show from left to right
     """
     if len(pictures) < 4 or len({p.shape for p in pictures}) > 1:
         return 1.0
-    stack = np.array([cv2.GaussianBlur(p, (0, 0), 1.2) for p in pictures])
-    height, width = stack.shape[1:3]
-    top = int(height * 0.6)
-    edges = np.array([cv2.Sobel(p, cv2.CV_32F, 0, 1, scale=0.25) for p in stack])[:, top:, width // 8:-width // 8]
-    # An edge of the car is there in nearly every picture, and always from light to dark or from dark to light.
-    low, high = np.percentile(edges, [15, 85], axis=0)
-    strength = (np.minimum(np.abs(low), np.abs(high)) * (np.sign(low) == np.sign(high))).max(axis=-1)
-    rows, found = strength.argmax(axis=0), strength.max(axis=0) > 3.5
-    if found.mean() < 0.4:
+    lines = steady_lines(pictures, fov)
+    strongest, row = max(lines, default=(0.0, 0.0))
+    if strongest < SIGHT:
         return 1.0
-    return max(0.6, (top + np.percentile(rows[found], 10) - 2) / height)
+    height = len(pictures[0])
+    # The car has several edges, such as a roof rack and the end of the roof. The highest one counts.
+    row = min(r for score, r in lines if score > 0.6 * strongest or (score > 0.4 * strongest and 0 < row - r < 0.08 * height))
+    return max(0.55, (row - 2) / height)
 
 
 @dataclass(eq=False)
@@ -260,7 +307,7 @@ class Drive:
         shots = scene.shots
         looks = list(pool.map(look, shots))
         scene.sizes = [look[0] for look in looks]
-        scene.floor = find_bonnet([look[3] for look in looks])
+        scene.floor = shots[0].floor or find_bonnet([look[3] for look in looks], shots[0].fov)
         # Even out the exposure within a scene, so that it does not flicker.
         for i, shot in enumerate(shots):
             around = np.mean([look[2] for look in looks[max(0, i - 3):i + 4]], axis=0)

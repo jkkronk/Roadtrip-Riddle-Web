@@ -110,7 +110,8 @@ def wikipedia(monkeypatch, pages):
     def get(url, params, **options):
         asked.append(params["titles"])
         page = pages.get(params["titles"], {"missing": True})
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"query": {"pages": [page]}})
+        return SimpleNamespace(status_code=200, headers={}, raise_for_status=lambda: None,
+                               json=lambda: {"query": {"pages": [page]}})
     monkeypatch.setattr(facts.requests, "get", get)
     return asked
 
@@ -130,6 +131,24 @@ def test_it_finds_the_right_split(monkeypatch):
 def test_a_namesake_far_away_is_not_used(monkeypatch):
     wikipedia(monkeypatch, {"Lisbon": article("Lisbon is a town in Ohio.", 40.77, -80.77)})
     assert facts.look_up(LISBON) is None
+
+
+def test_it_waits_as_long_as_wikipedia_asks(monkeypatch):
+    wikipedia(monkeypatch, {"Lisbon": article("Lisbon is a capital.", LISBON.lat, LISBON.lng)})
+    waits, answer, busy = [], facts.requests.get, ["18", "7"]
+
+    def get(url, **options):
+        if not busy:
+            return answer(url, **options)
+        response = facts.requests.Response()
+        response.status_code, response.headers["Retry-After"] = 429, busy.pop(0)
+        return response
+    monkeypatch.setattr(facts.requests, "get", get)
+    monkeypatch.setattr(facts.time, "sleep", waits.append)
+    assert facts.look_up(LISBON).text == "Lisbon is a capital."
+    assert waits == [18, 7]
+    busy.append("3600")
+    assert facts.look_up(LISBON) is None and len(waits) == 2
 
 
 def test_no_answer_from_wikipedia_is_not_the_end(monkeypatch):

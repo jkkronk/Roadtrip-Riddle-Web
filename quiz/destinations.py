@@ -1,5 +1,6 @@
 """The cities the game can drive to, and the rules for matching a player's guess."""
 import json
+import os
 import random
 import re
 import unicodedata
@@ -13,7 +14,8 @@ from quiz.geo import distance_m
 
 DESTINATIONS_FILE = Path(__file__).with_name("destinations.json")
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-USER_AGENT = "RoadtripRiddle/2.0 (+https://github.com/jkkronk/Roadtrip-Riddle-Web)"
+# Says nothing about who runs this. Wikipedia and OpenStreetMap like to know whom to write to, so it can be set.
+USER_AGENT = os.environ.get("RR_USER_AGENT") or "street-quiz/2.0"
 
 # Letters that NFKD does not split into a base letter plus an accent.
 _SPECIAL_LETTERS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "ı": "i"})

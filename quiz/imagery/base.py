@@ -37,6 +37,7 @@ class Shot:
     author: str = ""
     licence: str = ""
     camera: dict = field(default_factory=dict)  # how to turn the original into this picture
+    floor: float = 0.0  # share of the height above the car's own bonnet or roof, or 0 if nobody has looked
 
     def to_dict(self):
         data = asdict(self)
@@ -86,7 +87,7 @@ class Provider:
         Choose the pictures for a drive, in driving order and divided into scenes.
 
         :param landmark: where the drive should end up looking at
-        :return: (shots, how much of what was wanted was found, from 0 to 1)
+        :return: (shots, how good the drive is, from 0 to 1)
         """
         raise NotImplementedError
 

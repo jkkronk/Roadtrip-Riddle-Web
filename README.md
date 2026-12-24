@@ -38,8 +38,9 @@ All settings are environment variables. Only OpenAI is needed for real videos.
 | `SECRET_KEY` | Signs the session cookie. Without it, a key is made and kept in the data folder |
 | `DATABASE_URL` | Where scores are kept, `sqlite:///app.db` by default, which is in `instance/` |
 
-Fine-tuning: `OPENAI_MODEL`, `OPENAI_VOICE_MODEL`, `OPENAI_VOICE`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` and
-`COOKIE_SECURE` (`1` when the site is on https; this is automatic on Render).
+Fine-tuning: `OPENAI_MODEL`, `OPENAI_VOICE_MODEL`, `OPENAI_VOICE`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`,
+`RR_USER_AGENT` (how the app introduces itself to Wikipedia, OpenStreetMap and Panoramax; they ask for a name and an
+address to write to, and may slow down requests without one) and `COOKIE_SECURE` (`1` when the site is on https; this is automatic on Render).
 
 ## Making videos
 

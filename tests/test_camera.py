@@ -131,5 +131,5 @@ def test_the_bonnet_of_the_car_is_noticed():
         if bonnet:
             image[800:] = 20
         return thumbnail(image)
-    assert find_bonnet([view(n, True) for n in range(8)]) == pytest.approx(800 / 900, abs=0.03)
-    assert find_bonnet([view(n, False) for n in range(8)]) == 1.0
+    assert find_bonnet([view(n, True) for n in range(8)], 90) == pytest.approx(800 / 900, abs=0.03)
+    assert find_bonnet([view(n, False) for n in range(8)], 90) == 1.0

@@ -44,7 +44,22 @@ def runs(pictures):
                 start = i
 
 
-def _windows(pictures, off):
+def directions(group, otherwise):
+    """
+    Where the car goes at each of these pictures, as compass directions.
+
+    The line on the map turns at a corner at once, and is not always in the same place as the road.
+    """
+    result = []
+    for i, picture in enumerate(group):
+        behind = [p.point for p in group[:i + 1] if distance_m(p.point, picture.point) < 14]
+        ahead = [p.point for p in group[i:] if distance_m(p.point, picture.point) < 14]
+        here, there = np.mean(behind, axis=0), np.mean(ahead, axis=0)
+        result.append(bearing(here, there) if distance_m(here, there) > 3 else otherwise[i])
+    return smooth_headings(result)
+
+
+def _windows(pictures, off, taste):
     """Possible scenes: (value, start, end, pictures). The value says how good it would look."""
     for group, places in runs(pictures):
         places = np.array(places)
@@ -58,21 +73,24 @@ def _windows(pictures, off):
             gap = (end - start) / (len(chosen) - 1)
             crooked = np.mean([off[p.id] for p in scene])
             value = 1.0 + min(1.0, (end - start) / 80) - 0.07 * max(0.0, gap - 4) + np.mean([p.worth for p in scene]) - crooked
-            yield value, start, end, scene
+            mark = taste(scene)
+            if mark is not None:
+                yield value + 2.5 * mark, start, end, scene
             if chosen[-1] == len(places) - 1:
                 break
             begin = begin + 25
 
 
-def choose(pictures, off, length, count=SCENES):
+def choose(pictures, off, length, taste=lambda scene: 0.0, count=SCENES):
     """
-    The best scenes along a road, in driving order, or None if there are not enough.
+    The best scenes along a road, in driving order, as lists of pictures. None if there are not enough.
 
     :param pictures: (picture, metres along the road) for everything that looks down this road
     :param off: per picture id, 0 to 1, how far it is from where and how it should be
     :param length: metres of the whole road
+    :param taste: how nice a list of pictures looks from 0 to 1, or None if it cannot be used
     """
-    windows = sorted(_windows(pictures, off), key=lambda w: w[2])
+    windows = sorted(_windows(pictures, off, taste), key=lambda w: w[2])
     if not windows:
         return None
     starts, ends = (np.array([w[i] for w in windows]) for i in (1, 2))
@@ -96,7 +114,7 @@ def choose(pictures, off, length, count=SCENES):
             chosen = [index]
             for step in reversed(back):
                 chosen.append(int(step[chosen[-1]]))
-            return [windows[i] for i in reversed(chosen)]
+            return [windows[i][3] for i in reversed(chosen)]
     return None
 
 

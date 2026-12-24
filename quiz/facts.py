@@ -1,6 +1,7 @@
 """What is known about a city, from Wikipedia, so that clues are checked against something."""
 import logging
 import re
+import time
 
 import requests
 
@@ -39,18 +40,29 @@ def shorten(article, per_section=1100, most=18_000):
     return "\n\n".join(kept)[:most]
 
 
+def _ask(patience=60, **question):
+    """An answer from Wikipedia. When it is asked too often, it says how long to wait."""
+    while True:
+        response = requests.get(WIKIPEDIA, params=question, headers={"User-Agent": USER_AGENT}, timeout=20)
+        wait = response.headers.get("Retry-After", "") if response.status_code in (429, 503) else ""
+        wait = max(1, int(wait)) if wait.isdigit() else 5
+        if response.status_code not in (429, 503) or wait > patience:
+            response.raise_for_status()
+            return response.json()
+        patience -= wait
+        time.sleep(wait)
+
+
 def look_up(destination):
     """The facts for a city, or None if there is no article that is certainly about it."""
     titles = [destination.name, f"{destination.name}, {destination.country}", f"{destination.name} City"]
     for title in titles:
         try:
-            response = requests.get(WIKIPEDIA, timeout=20, headers={"User-Agent": USER_AGENT}, params={
-                "action": "query", "prop": "extracts|coordinates|info", "titles": title, "explaintext": 1,
-                "redirects": 1, "inprop": "url", "format": "json", "formatversion": 2})
-            response.raise_for_status()
-            page = response.json()["query"]["pages"][0]
+            page = _ask(action="query", prop="extracts|coordinates|info", titles=title, explaintext=1, redirects=1,
+                        inprop="url", format="json", formatversion=2)["query"]["pages"][0]
         except (requests.RequestException, KeyError, IndexError, ValueError) as error:
-            log.warning("Wikipedia did not answer: %s", type(error).__name__)
+            log.warning("Wikipedia did not answer: %s", getattr(getattr(error, "response", None), "status_code", None)
+                        or type(error).__name__)
             return None
         place = (page.get("coordinates") or [None])[0]
         # 'Split' and 'Nice' are also other things, and there are many places called Valencia.
