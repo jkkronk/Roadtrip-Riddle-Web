@@ -47,7 +47,7 @@ def judge(views, fov, sphere=False):
         space *= 0.25
 
     # Dirt on the lens hides what is far away, right in the middle of the picture. A clean one has it sharp.
-    fine = [np.sqrt(cv2.blur((g - cv2.GaussianBlur(g, (0, 0), 2)) ** 2, (24, 24))) for g in grey]
+    fine = [np.sqrt(np.maximum(0, cv2.blur((g - cv2.GaussianBlur(g, (0, 0), 2)) ** 2, (24, 24)))) for g in grey]
     fine = np.median(fine, axis=0)[int(height * 0.4):int(height * 0.75)]
     middle, left, right = (fine[:, width // 2 + x - 8:width // 2 + x + 8].mean(axis=1).max() for x in (0, -48, 48))
     space *= 0.3 + 0.7 * _ramp(middle / max(left, right, 1e-6), 0.3, 0.55)

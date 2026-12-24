@@ -14,6 +14,8 @@ from itertools import chain
 import cv2
 import numpy as np
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from quiz.destinations import USER_AGENT
 from quiz.geo import angle_diff, bearing, distance_m, smooth_headings
@@ -167,15 +169,42 @@ class Mapillary(Source):
 class Panoramax(Source):
     """The open street picture network that OpenStreetMap France and the French mapping agency started. Needs no key."""
     name = "panoramax"
-    url = "https://api.panoramax.xyz/api/search"
+    catalogue = "https://api.panoramax.xyz/"
+    # Most pictures are on these two. They answer the same questions, for when the catalogue of all servers is down.
+    servers = "https://panoramax.ign.fr/", "https://panoramax.openstreetmap.fr/"
     licences = {"CC-BY-SA-4.0": "CC BY-SA 4.0", "CC-BY-4.0": "CC BY 4.0", "CC0-1.0": "CC0", "etalab-2.0": "Etalab 2.0"}
 
-    def _items(self, **query):
-        response = self.session.get(self.url, timeout=60, params=query)
+    def __init__(self):
+        super().__init__()
+        self._catalogue_down = False
+        # There is something to fall back on, so do not wait for it for long.
+        self.session.mount(self.catalogue, HTTPAdapter(pool_maxsize=8, max_retries=Retry(
+            total=1, read=0, backoff_factor=0.6, status_forcelist=(429, 502, 503, 504), raise_on_status=False)))
+
+    def _ask(self, server, query, patience):
+        response = self.session.get(f"{server}api/search", timeout=patience, params=query)
         if response.status_code in (400, 401, 403):
             raise ImageryError(f"Panoramax refused the request: {response.text[:200]}")
         response.raise_for_status()
         return response.json().get("features", [])
+
+    def _items(self, **query):
+        if not self._catalogue_down:
+            try:
+                return self._ask(self.catalogue, query, 25)
+            except requests.RequestException as error:
+                if not self._catalogue_down:
+                    log.warning("The catalogue of Panoramax did not answer (%s), asking its two largest servers", type(error).__name__)
+                self._catalogue_down = True
+        found, trouble = [], []
+        for server in self.servers:
+            try:
+                found += self._ask(server, query, 40)
+            except requests.RequestException as error:
+                trouble.append(error)
+        if len(trouble) == len(self.servers):
+            raise trouble[0]
+        return found
 
     def search(self, box):
         south, west, north, east = box

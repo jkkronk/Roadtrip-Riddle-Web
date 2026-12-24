@@ -367,6 +367,23 @@ def test_reading_panoramax():
     assert lens.angle_of_view(4000, 3000, **flat.camera) == pytest.approx(70, abs=0.5)
 
 
+def test_panoramax_goes_on_when_its_catalogue_is_down():
+    source, asked, down = Panoramax(), [], {"api.panoramax.xyz"}
+
+    def get(url, params, timeout):
+        server = url.split("/")[2]
+        asked.append(server)
+        return Reply({}, 500) if server in down else Reply({"features": [{**item(), "id": server}]})
+    source.session = SimpleNamespace(get=get)
+    assert [p.id for p in source.search((0, 0, 1, 1))[0]] == ["panoramax.ign.fr", "panoramax.openstreetmap.fr"]
+    down.add("panoramax.ign.fr")
+    assert [p.id for p in source.search((0, 0, 1, 1))[0]] == ["panoramax.openstreetmap.fr"]
+    assert asked.count("api.panoramax.xyz") == 1
+    down.add("panoramax.openstreetmap.fr")
+    with pytest.raises(requests.HTTPError):
+        source.search((0, 0, 1, 1))
+
+
 def test_one_panoramax_picture_is_asked_for_by_its_plain_id():
     source, asked = Panoramax(), []
     source.session = SimpleNamespace(get=lambda url, params, timeout: asked.append(params) or Reply({"features": [item()]}))
